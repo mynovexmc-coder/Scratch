@@ -1,1 +1,2436 @@
-<!DOCTYPE html> <html lang="ja"> <head> <meta charset="UTF-8"> <title>2D Minecraft - Ultimate Edition</title> <style>   body { margin: 0; background: #080808; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; font-family: 'Segoe UI', sans-serif; user-select: none; }   canvas { border: 3px solid #444; box-shadow: 0 0 25px rgba(0,0,0,0.9); cursor: crosshair; }   #chatBox { position: fixed; bottom: 85px; left: 50%; transform: translateX(-50%); width: 680px; display: none; }   #chatInput { width: 100%; padding: 10px; font-size: 16px; background: rgba(0,0,0,0.88); color: #fff; border: 2px solid #aaa; outline: none; } </style> </head> <body> <canvas id="game" width="1200" height="720"></canvas> <div id="chatBox"><input id="chatInput" type="text" placeholder="コマンド (/gamemode 1, /time set day, /give all, /tp village, /tp nether, /tp overworld)"></div> <script> const canvas = document.getElementById("game"); const ctx = canvas.getContext("2d"); const chatBox = document.getElementById("chatBox"); const chatInput = document.getElementById("chatInput");  const WIDTH = 1200, HEIGHT = 720, TILE_SIZE = 32; const WORLD_HEIGHT = 90; const CHUNK_SIZE = 32;  // ブロック・アイテムID const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, WOOD = 4, LEAVES = 5; const SAND = 6, SNOW = 7, COAL = 8, IRON = 9, DIAMOND = 10, EMERALD_ORE = 11; const PLANKS = 12, STICK = 13, CRAFT_TABLE = 14, CHEST = 15, TORCH = 16; const BRICK = 17, GLASS = 18, TNT = 19, OBSIDIAN = 20, PORTAL = 21; const NETHERRACK = 22, GLOWSTONE = 23, EMERALD = 24, ARROW = 25; const WOOD_PICK = 26, STONE_PICK = 27, IRON_PICK = 28, DIA_PICK = 29; const WOOD_SWORD = 30, STONE_SWORD = 31, IRON_SWORD = 32, DIA_SWORD = 33, BOW = 34, BEDROCK = 35;  const ITEM_NAMES = [   "空気", "草ブロック", "土", "石", "原木", "葉",   "砂", "雪ブロック", "石炭", "鉄インゴット", "ダイヤ", "エメラルド鉱石",   "木材", "棒", "作業台", "チェスト", "たいまつ",   "レンガ", "ガラス", "TNT", "黒曜石", "ネザーゲート",   "ネザーラック", "グロウストーン", "エメラルド", "矢",   "木のツルハシ", "石のツルハシ", "鉄のツルハシ", "ダイヤツルハシ",   "木の剣", "石の剣", "鉄の剣", "ダイヤの剣", "弓", "岩盤" ];  const ITEM_COLORS = [   "#87CEEB", "#56B000", "#866043", "#808080", "#665132", "#2E8B57",   "#E6D690", "#F0F8FF", "#282828", "#E0C0A0", "#00FFFF", "#10C840",   "#C29A6B", "#8B5A2B", "#A06432", "#B57836", "#FFD700",   "#B22222", "#ADD8E6", "#D82828", "#201430", "#9020F0",   "#782020", "#FFE860", "#10C840", "#C0A080",   "#B48C5A", "#A0A0AA", "#EAEAEA", "#00FFFF",   "#B48C5A", "#A0A0AA", "#EAEAEA", "#00FFFF", "#966432", "#191919" ];  const NON_BLOCK_ITEMS = [EMERALD, ARROW, STICK, WOOD_PICK, STONE_PICK, IRON_PICK, DIA_PICK, WOOD_SWORD, STONE_SWORD, IRON_SWORD, DIA_SWORD, BOW];  // サウンドシステム（外部ファイル不要のシンセサイザー） let audioCtx = null; let bgmStarted = false; function initAudio() {   if (!audioCtx) {     audioCtx = new (window.AudioContext || window.webkitAudioContext)();   }   if (!bgmStarted) {     bgmStarted = true;     playBGM();   } }  function playSound(type) {   if (!audioCtx) return;   let osc = audioCtx.createOscillator();   let gain = audioCtx.createGain();   osc.connect(gain);   gain.connect(audioCtx.destination);   let now = audioCtx.currentTime;    if (type === "dig") {     osc.type = "triangle";     osc.frequency.setValueAtTime(140, now);     osc.frequency.exponentialRampToValueAtTime(50, now + 0.08);     gain.gain.setValueAtTime(0.15, now);     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);     osc.start(now); osc.stop(now + 0.08);   } else if (type === "place") {     osc.type = "sine";     osc.frequency.setValueAtTime(220, now);     osc.frequency.exponentialRampToValueAtTime(300, now + 0.06);     gain.gain.setValueAtTime(0.15, now);     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.06);     osc.start(now); osc.stop(now + 0.06);   } else if (type === "hit") {     osc.type = "sawtooth";     osc.frequency.setValueAtTime(180, now);     osc.frequency.exponentialRampToValueAtTime(60, now + 0.12);     gain.gain.setValueAtTime(0.2, now);     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);     osc.start(now); osc.stop(now + 0.12);   } else if (type === "bow") {     osc.type = "triangle";     osc.frequency.setValueAtTime(500, now);     osc.frequency.exponentialRampToValueAtTime(150, now + 0.15);     gain.gain.setValueAtTime(0.15, now);     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);     osc.start(now); osc.stop(now + 0.15);   } else if (type === "boom") {     osc.type = "sawtooth";     osc.frequency.setValueAtTime(90, now);     osc.frequency.exponentialRampToValueAtTime(20, now + 0.45);     gain.gain.setValueAtTime(0.35, now);     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);     osc.start(now); osc.stop(now + 0.45);   } }  function playBGM() {   const notes = [261.63, 329.63, 392.00, 493.88, 523.25, 493.88, 392.00, 329.63];   let idx = 0;   setInterval(() => {     if (!audioCtx || audioCtx.state !== "running") return;     let osc = audioCtx.createOscillator();     let gain = audioCtx.createGain();     osc.type = "sine";     osc.frequency.value = notes[idx % notes.length];     gain.gain.setValueAtTime(0.03, audioCtx.currentTime);     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.4);     osc.connect(gain);     gain.connect(audioCtx.destination);     osc.start();     osc.stop(audioCtx.currentTime + 1.4);     idx++;   }, 1600); }  // ディメンション（"overworld" または "nether"）と無限チャンクマップ let dimension = "overworld"; let worlds = { overworld: {}, nether: {} }; let generatedChunks = { overworld: {}, nether: {} }; let chests = {}; // "dim_x_y": [ {id, count}, ... ]  // 本家と同じ36スロット制インベントリ（0〜8がホットバー、9〜35がバッグ） let slots = Array.from({ length: 36 }, () => ({ id: AIR, count: 0 })); let cursorItem = { id: AIR, count: 0 }; // マウスで掴んでいるアイテム let activeChestKey = null; let selectedSlot = 0;  let player = { x: 16 * TILE_SIZE, y: 20 * TILE_SIZE, vx: 0, vy: 0, w: 22, h: 46, onGround: false, hp: 20, maxHp: 20, invTimer: 0, fallStartY: 0, isFalling: false }; let gameMode = 0; let worldTime = 1500; const DAY_LENGTH = 21600;  let mobs = []; // ゾンビ・クリーパー let villagers = []; let arrows = []; let tnts = [];  let isInventoryOpen = false; let isTradingOpen = false; let isChatOpen = false; let chatMessage = ""; let chatTimer = 0;  let keys = {}; let mouse = { x: 0, y: 0 }; let camX = 0, camY = 0;  // レシピ [完成品ID, 個数, 要作業台, 素材1ID, 数1, 素材2ID, 数2] const RECIPES = [   [PLANKS, 4, false, WOOD, 1, 0, 0],   [STICK, 4, false, PLANKS, 2, 0, 0],   [CRAFT_TABLE, 1, false, PLANKS, 4, 0, 0],   [CHEST, 1, true, PLANKS, 8, 0, 0],   [TORCH, 4, false, COAL, 1, STICK, 1],   [BRICK, 4, true, STONE, 4, 0, 0],   [GLASS, 4, true, SAND, 4, 0, 0],   [TNT, 1, true, SAND, 4, COAL, 2],   [BOW, 1, true, STICK, 3, LEAVES, 3],   [ARROW, 4, true, STICK, 1, STONE, 1],   [WOOD_PICK, 1, true, PLANKS, 3, STICK, 2],   [STONE_PICK, 1, true, STONE, 3, STICK, 2],   [IRON_PICK, 1, true, IRON, 3, STICK, 2],   [DIA_PICK, 1, true, DIAMOND, 3, STICK, 2],   [WOOD_SWORD, 1, true, PLANKS, 2, STICK, 1],   [STONE_SWORD, 1, true, STONE, 2, STICK, 1],   [IRON_SWORD, 1, true, IRON, 2, STICK, 1],   [DIA_SWORD, 1, true, DIAMOND, 2, STICK, 1] ];  const TRADES = [   [WOOD, 8, EMERALD, 1],   [STONE, 16, EMERALD, 1],   [COAL, 10, EMERALD, 1],   [IRON, 4, EMERALD, 1],   [EMERALD, 1, TORCH, 12],   [EMERALD, 1, ARROW, 16],   [EMERALD, 2, TNT, 2],   [EMERALD, 3, OBSIDIAN, 10],   [EMERALD, 5, DIA_PICK, 1],   [EMERALD, 5, DIA_SWORD, 1] ];  // チャンク単位の無限地形生成 function ensureChunk(dim, cx) {   if (generatedChunks[dim][cx]) return;   generatedChunks[dim][cx] = true;    let startX = cx * CHUNK_SIZE;   let biome = Math.abs(cx) % 3; // 0:草原, 1:砂漠, 2:雪原   if (cx === 1 || cx === 2) biome = 0; // 村チャンクは草原    for (let i = 0; i < CHUNK_SIZE; i++) {     let x = startX + i;     worlds[dim][x] = Array(WORLD_HEIGHT).fill(AIR);      if (dim === "overworld") {       let groundY = Math.floor(42 + Math.sin(x * 0.08) * 6 + Math.cos(x * 0.03) * 4);       if (cx === 1 || cx === 2) groundY = 42; // 村は平地        for (let y = 0; y < WORLD_HEIGHT; y++) {         if (y === WORLD_HEIGHT - 1) worlds[dim][x][y] = BEDROCK;         else if (y < groundY) worlds[dim][x][y] = AIR;         else if (y === groundY) {           worlds[dim][x][y] = biome === 1 ? SAND : (biome === 2 ? SNOW : GRASS);         } else if (y < groundY + 4) {           worlds[dim][x][y] = biome === 1 ? SAND : DIRT;         } else {           let r = Math.random() * 100;           if (y > 68 && r < 2.2) worlds[dim][x][y] = DIAMOND;           else if (y > 62 && r < 3.5) worlds[dim][x][y] = EMERALD_ORE;           else if (y > 50 && r < 6.5) worlds[dim][x][y] = IRON;           else if (r < 9.5) worlds[dim][x][y] = COAL;           else worlds[dim][x][y] = STONE;         }       }        // 木の生成（砂漠以外・村以外）       if (biome !== 1 && cx !== 1 && cx !== 2 && i > 2 && i < CHUNK_SIZE - 3 && Math.random() < 0.12) {         let tb = groundY - 1;         let th = 3 + Math.floor(Math.random() * 2);         for (let ty = 0; ty < th; ty++) worlds[dim][x][tb - ty] = WOOD;         for (let lx = x - 2; lx <= x + 2; lx++) {           if (!worlds[dim][lx]) worlds[dim][lx] = Array(WORLD_HEIGHT).fill(AIR);           for (let ly = tb - th - 1; ly <= tb - th + 1; ly++) {             if (ly >= 0 && worlds[dim][lx][ly] === AIR) worlds[dim][lx][ly] = LEAVES;           }         }       }     } else {       // ネザー地形生成       let floorY = Math.floor(55 + Math.sin(x * 0.1) * 6);       let ceilY = Math.floor(15 + Math.cos(x * 0.1) * 5);       for (let y = 0; y < WORLD_HEIGHT; y++) {         if (y === 0 || y === WORLD_HEIGHT - 1) worlds[dim][x][y] = BEDROCK;         else if (y <= ceilY || y >= floorY) {           worlds[dim][x][y] = Math.random() < 0.08 ? GLOWSTONE : NETHERRACK;         }       }     }   }    // チャンク1に開放的な村を生成（村人が出入り自由）   if (dim === "overworld" && cx === 1) {     buildVillageHouse(36, 42);     buildVillageHouse(50, 42);     villagers.push({ x: 40 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: 1, timer: 0 });     villagers.push({ x: 46 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: -1, timer: 45 });     villagers.push({ x: 54 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: 1, timer: 90 });   } }  function buildVillageHouse(sx, gy) {   for (let x = sx; x < sx + 9; x++) {     worlds.overworld[x][gy] = STONE;     for (let y = gy - 4; y < gy; y++) {       // 両端の壁は下3マスを開けて村人が自由に出入りできるようにする       if (x === sx || x === sx + 8) {         worlds.overworld[x][y] = (y === gy - 4) ? BRICK : AIR;       } else if (y === gy - 4) {         worlds.overworld[x][y] = PLANKS;       } else if (y === gy - 2 && (x === sx + 3 || x === sx + 5)) {         worlds.overworld[x][y] = GLASS;       } else {         worlds.overworld[x][y] = AIR;       }     }     worlds.overworld[x][gy - 5] = BRICK;   }   worlds.overworld[sx + 4][gy - 3] = TORCH;   // 家の中にチェストを1つ配置（中に初期アイテム入り）   worlds.overworld[sx + 2][gy - 1] = CHEST;   let key = "overworld_" + (sx + 2) + "_" + (gy - 1);   chests[key] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0 }));   chests[key][0] = { id: EMERALD, count: 3 };   chests[key][1] = { id: TORCH, count: 8 };   chests[key][2] = { id: IRON, count: 4 }; }  function getBlock(x, y) {   if (y < 0 || y >= WORLD_HEIGHT) return BEDROCK;   let cx = Math.floor(x / CHUNK_SIZE);   ensureChunk(dimension, cx);   return worlds[dimension][x][y]; }  function setBlock(x, y, id) {   if (y < 0 || y >= WORLD_HEIGHT) return;   let cx = Math.floor(x / CHUNK_SIZE);   ensureChunk(dimension, cx);   worlds[dimension][x][y] = id; }  // スロット式インベントリへのアイテム追加（絶対に増殖・上書きしない） function giveItem(id, count) {   if (id === AIR || count <= 0) return true;   for (let i = 0; i < 36; i++) {     if (slots[i].id === id && slots[i].count < 64) {       let add = Math.min(64 - slots[i].count, count);       slots[i].count += add;       count -= add;       if (count === 0) return true;     }   }   for (let i = 0; i < 36; i++) {     if (slots[i].id === AIR) {       let add = Math.min(64, count);       slots[i].id = id;       slots[i].count = add;       count -= add;       if (count === 0) return true;     }   }   return count === 0; }  function countItem(id) {   if (gameMode === 1) return 999;   let total = 0;   for (let s of slots) if (s.id === id) total += s.count;   return total; }  function consumeItem(id, count) {   if (gameMode === 1) return;   for (let i = 35; i >= 0; i--) {     if (slots[i].id === id) {       let take = Math.min(slots[i].count, count);       slots[i].count -= take;       count -= take;       if (slots[i].count === 0) slots[i].id = AIR;       if (count === 0) return;     }   } }  function spawnPlayer() {   dimension = "overworld";   ensureChunk("overworld", 0);   for (let y = 0; y < WORLD_HEIGHT; y++) {     let b = getBlock(10, y);     if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH) {       player.x = 10 * TILE_SIZE + (TILE_SIZE - player.w) / 2;       player.y = y * TILE_SIZE - player.h;       break;     }   }   player.hp = player.maxHp;   player.vx = 0;   player.vy = 0;   player.isFalling = false; }  function isNight() {   return dimension === "nether" || worldTime >= DAY_LENGTH / 2; }  function checkCollision(x, y, w, h) {   let left = Math.floor(x / TILE_SIZE);   let right = Math.floor((x + w - 0.01) / TILE_SIZE);   let top = Math.floor(y / TILE_SIZE);   let bottom = Math.floor((y + h - 0.01) / TILE_SIZE);   if (top < 0 || bottom >= WORLD_HEIGHT) return true;    for (let tx = left; tx <= right; tx++) {     for (let ty = top; ty <= bottom; ty++) {       let b = getBlock(tx, ty);       if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH && b !== PORTAL) return true;     }   }   return false; }  function explode(cx, cy, radius) {   playSound("boom");   let txCenter = Math.floor(cx / TILE_SIZE);   let tyCenter = Math.floor(cy / TILE_SIZE);   let rTiles = Math.ceil(radius / TILE_SIZE);    for (let x = txCenter - rTiles; x <= txCenter + rTiles; x++) {     for (let y = tyCenter - rTiles; y <= tyCenter + rTiles; y++) {       if (y > 0 && y < WORLD_HEIGHT - 1) {         let dist = Math.hypot((x * TILE_SIZE + 16) - cx, (y * TILE_SIZE + 16) - cy);         if (dist <= radius) {           let b = getBlock(x, y);           if (b !== BEDROCK && b !== OBSIDIAN) {             if (b !== AIR && Math.random() < 0.5) giveItem(b, 1);             setBlock(x, y, AIR);           }         }       }     }   }    // プレイヤーへの爆風ダメージ   let pDist = Math.hypot((player.x + player.w / 2) - cx, (player.y + player.h / 2) - cy);   if (gameMode === 0 && pDist < radius * 1.4 && player.invTimer === 0) {     player.hp -= Math.max(1, Math.floor((1 - pDist / (radius * 1.4)) * 12));     player.invTimer = 45;     player.vy = -8.0;     if (player.hp <= 0) spawnPlayer();   }    // モブへの爆風ダメージ   for (let i = mobs.length - 1; i >= 0; i--) {     let m = mobs[i];     if (Math.hypot(m.x - cx, m.y - cy) < radius * 1.5) {       m.hp -= 20;       if (m.hp <= 0) mobs.splice(i, 1);     }   } }  function switchDimension(targetDim) {   dimension = targetDim;   let tx = Math.floor(player.x / TILE_SIZE);   let cx = Math.floor(tx / CHUNK_SIZE);   ensureChunk(dimension, cx);   for (let y = 5; y < WORLD_HEIGHT - 5; y++) {     if (getBlock(tx, y) === AIR && getBlock(tx, y + 1) !== AIR) {       player.y = (y - 1) * TILE_SIZE;       break;     }   }   mobs = [];   arrows = [];   showChat(dimension === "nether" ? "ネザーへ移動しました！" : "オーバーワールドへ戻りました！"); }  let portalCooldown = 0;  function update() {   worldTime = (worldTime + 1) % DAY_LENGTH;   if (player.invTimer > 0) player.invTimer--;   if (chatTimer > 0) chatTimer--;   if (portalCooldown > 0) portalCooldown--;    // プレイヤー周囲のチャンクを事前生成   let pChunk = Math.floor(player.x / TILE_SIZE / CHUNK_SIZE);   ensureChunk(dimension, pChunk - 1);   ensureChunk(dimension, pChunk);   ensureChunk(dimension, pChunk + 1);    let uiOpen = isInventoryOpen || isTradingOpen || isChatOpen;    if (!uiOpen) {     let speed = gameMode === 1 ? 6.5 : 4.2;     if (keys["KeyA"] || keys["ArrowLeft"]) player.vx = -speed;     else if (keys["KeyD"] || keys["ArrowRight"]) player.vx = speed;     else player.vx = 0;      if (gameMode === 1) {       player.isFalling = false;       if (keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) player.vy = -6.0;       else if (keys["ShiftLeft"] || keys["KeyS"] || keys["ArrowDown"]) player.vy = 6.0;       else player.vy = 0;     } else {       if ((keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) && player.onGround) {         player.vy = -10.5;         player.onGround = false;       }       player.vy = Math.min(13.0, player.vy + 0.55);     }   } else {     player.vx = 0;     if (gameMode === 1) player.vy = 0;     else player.vy = Math.min(13.0, player.vy + 0.55);   }    player.x += player.vx;   if (checkCollision(player.x, player.y, player.w, player.h)) player.x -= player.vx;    if (gameMode === 0 && !player.onGround && player.vy > 0 && !player.isFalling) {     player.isFalling = true;     player.fallStartY = player.y;   }    player.y += player.vy;   if (checkCollision(player.x, player.y, player.w, player.h)) {     if (player.vy > 0) {       if (gameMode === 0 && player.isFalling) {         let fallDist = (player.y - player.fallStartY) / TILE_SIZE;         if (fallDist >= 4.0) {           player.hp -= Math.floor(fallDist - 3.0);           player.invTimer = 30;           playSound("hit");           if (player.hp <= 0) spawnPlayer();         }         player.isFalling = false;       }       player.onGround = true;       player.y = Math.floor((player.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;     } else if (player.vy < 0) {       player.y = (Math.floor(player.y / TILE_SIZE) + 1) * TILE_SIZE;     }     player.vy = 0;   } else {     player.onGround = false;   }    // ネザーゲートに触れたらディメンション移動   let ptx = Math.floor((player.x + player.w / 2) / TILE_SIZE);   let pty = Math.floor((player.y + player.h / 2) / TILE_SIZE);   if (getBlock(ptx, pty) === PORTAL && portalCooldown === 0) {     portalCooldown = 120;     switchDimension(dimension === "overworld" ? "nether" : "overworld");   }    // TNTの更新   for (let i = tnts.length - 1; i >= 0; i--) {     let t = tnts[i];     t.fuse--;     if (t.fuse <= 0) {       tnts.splice(i, 1);       explode(t.x + 16, t.y + 16, TILE_SIZE * 3.5);     }   }    // 矢の更新   for (let i = arrows.length - 1; i >= 0; i--) {     let a = arrows[i];     a.vy += 0.25;     a.x += a.vx;     a.y += a.vy;      let hitMob = false;     for (let j = mobs.length - 1; j >= 0; j--) {       let m = mobs[j];       if (a.x >= m.x && a.x <= m.x + player.w && a.y >= m.y && a.y <= m.y + player.h) {         m.hp -= 7;         m.hitFlash = 10;         playSound("hit");         if (m.hp <= 0) mobs.splice(j, 1);         hitMob = true;         break;       }     }     let b = getBlock(Math.floor(a.x / TILE_SIZE), Math.floor(a.y / TILE_SIZE));     if (hitMob || (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH && b !== PORTAL)) {       arrows.splice(i, 1);     }   }    // モブ（ゾンビ＆クリーパー）出現   if (isNight() && mobs.length < 4 && Math.random() < 1 / 380) {     let offset = (Math.random() < 0.5 ? 1 : -1) * (14 + Math.floor(Math.random() * 8));     let spawnX = Math.floor(player.x / TILE_SIZE) + offset;     for (let y = 5; y < WORLD_HEIGHT - 2; y++) {       let b = getBlock(spawnX, y);       if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH) {         let type = Math.random() < 0.4 ? "creeper" : "zombie";         mobs.push({ type: type, x: spawnX * TILE_SIZE, y: y * TILE_SIZE - player.h, vx: 0, vy: 0, hp: 12, hitFlash: 0, onGround: false, fuse: 0 });         break;       }     }   }    updateMobs();   if (dimension === "overworld") updateVillagers();    camX = player.x + player.w / 2 - WIDTH / 2;   camY = Math.max(0, Math.min(WORLD_HEIGHT * TILE_SIZE - HEIGHT, player.y + player.h / 2 - HEIGHT / 2)); }  function updateVillagers() {   for (let v of villagers) {     v.timer++;     if (v.timer % 120 === 0) {       let r = Math.random();       v.dir = r < 0.35 ? -1 : (r < 0.7 ? 1 : 0);     }     v.vx = v.dir * 0.9;     v.vy = Math.min(12.0, v.vy + 0.55);      v.x += v.vx;     if (checkCollision(v.x, v.y, player.w, player.h) || v.x < 32 * TILE_SIZE || v.x > 63 * TILE_SIZE) {       v.x -= v.vx;       v.dir *= -1;     }     v.y += v.vy;     if (checkCollision(v.x, v.y, player.w, player.h)) {       if (v.vy > 0) v.y = Math.floor((v.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;       v.vy = 0;     }   } }  function updateMobs() {   for (let i = mobs.length - 1; i >= 0; i--) {     let m = mobs[i];     if (m.hitFlash > 0) m.hitFlash--;      if (dimension === "overworld" && !isNight() && m.type === "zombie" && Math.random() < 1 / 30) {       m.hp -= 3;       m.hitFlash = 10;     }     if (m.hp <= 0) {       mobs.splice(i, 1);       continue;     }      let dx = player.x - m.x;     let dist = Math.hypot(dx, player.y - m.y);      // クリーパーの自爆カウントダウン     if (m.type === "creeper" && gameMode === 0 && dist < TILE_SIZE * 2.5) {       m.fuse++;       m.vx = 0;       if (m.fuse >= 75) {         mobs.splice(i, 1);         explode(m.x + player.w / 2, m.y + player.h / 2, TILE_SIZE * 3.0);         continue;       }     } else {       if (m.fuse > 0) m.fuse--;       m.vx = dist < 380 ? (dx > 0 ? 1.15 : -1.15) : 0;     }      m.vy = Math.min(12.0, m.vy + 0.55);     m.x += m.vx;     if (checkCollision(m.x, m.y, player.w, player.h)) {       m.x -= m.vx;       if (m.onGround) {         m.vy = -9.5;         m.onGround = false;       }     }      m.y += m.vy;     if (checkCollision(m.x, m.y, player.w, player.h)) {       if (m.vy > 0) {         m.onGround = true;         m.y = Math.floor((m.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;       } else if (m.vy < 0) {         m.y = (Math.floor(m.y / TILE_SIZE) + 1) * TILE_SIZE;       }       m.vy = 0;     } else {       m.onGround = false;     }      if (m.type === "zombie" && gameMode === 0 && player.x < m.x + player.w && player.x + player.w > m.x &&         player.y < m.y + player.h && player.y + player.h > m.y && player.invTimer === 0) {       player.hp -= 1;       player.invTimer = 60;       player.vy = -4.0;       playSound("hit");       if (player.hp <= 0) spawnPlayer();     }   } }  function draw() {   // 空・ネザー背景   let grad = ctx.createLinearGradient(0, 0, 0, HEIGHT);   if (dimension === "nether") {     grad.addColorStop(0, "#2A0505");     grad.addColorStop(1, "#551010");   } else if (isNight()) {     grad.addColorStop(0, "#040712");     grad.addColorStop(1, "#101830");   } else {     grad.addColorStop(0, "#4FA4F4");     grad.addColorStop(1, "#B8E2FC");   }   ctx.fillStyle = grad;   ctx.fillRect(0, 0, WIDTH, HEIGHT);    if (dimension === "overworld") {     if (isNight()) {       ctx.fillStyle = "#FFFFFF";       for (let i = 0; i < 40; i++) {         ctx.fillRect((i * 197) % WIDTH, (i * 89) % (HEIGHT / 2), 2, 2);       }     } else {       ctx.fillStyle = "rgba(255, 255, 255, 0.75)";       for (let i = 0; i < 6; i++) {         let cx = ((i * 280 + worldTime * 0.2) % (WIDTH + 200)) - 100;         let cy = 60 + (i % 3) * 45;         ctx.fillRect(cx, cy, 110, 24);         ctx.fillRect(cx + 20, cy - 12, 70, 16);       }     }     let angle = (worldTime / DAY_LENGTH) * Math.PI * 2;     let sunX = WIDTH / 2 + Math.cos(angle - Math.PI / 2) * 500;     let sunY = HEIGHT / 2 + Math.sin(angle - Math.PI / 2) * 300;     ctx.fillStyle = isNight() ? "#F0F0D8" : "#FFE600";     ctx.fillRect(sunX - 22, sunY - 22, 44, 44);   }    let startCol = Math.floor(camX / TILE_SIZE);   let endCol = Math.floor((camX + WIDTH) / TILE_SIZE) + 1;   let startRow = Math.max(0, Math.floor(camY / TILE_SIZE));   let endRow = Math.min(WORLD_HEIGHT - 1, Math.floor((camY + HEIGHT) / TILE_SIZE) + 1);    let lightSources = [];    for (let x = startCol; x <= endCol; x++) {     for (let y = startRow; y <= endRow; y++) {       let block = getBlock(x, y);       if (block === AIR) continue;       let dx = Math.floor(x * TILE_SIZE - camX);       let dy = Math.floor(y * TILE_SIZE - camY);        if (block === TORCH || block === GLOWSTONE || block === PORTAL) {         lightSources.push({ x: dx + 16, y: dy + 16, r: block === GLOWSTONE ? 190 : 150 });       }        if (block === TORCH) {         ctx.fillStyle = "#7A491E";         ctx.fillRect(dx + 14, dy + 12, 4, 20);         ctx.fillStyle = "#FFAE00";         ctx.fillRect(dx + 12, dy + 6, 8, 8);         ctx.fillStyle = "#FFFF88";         ctx.fillRect(dx + 14, dy + 8, 4, 4);         continue;       }        if (block === GRASS || block === SNOW) {         ctx.fillStyle = "#866043";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);         ctx.fillStyle = block === GRASS ? "#56B000" : "#F0F8FF";         ctx.fillRect(dx, dy, TILE_SIZE, 9);         ctx.fillRect(dx + 4, dy + 9, 6, 4);         ctx.fillRect(dx + 18, dy + 9, 8, 5);       } else if (block === WOOD) {         ctx.fillStyle = "#665132";         ctx.fillRect(dx + 3, dy, TILE_SIZE - 6, TILE_SIZE);         ctx.fillStyle = "#4A3A22";         ctx.fillRect(dx + 8, dy, 3, TILE_SIZE);         ctx.fillRect(dx + 19, dy, 3, TILE_SIZE);       } else if (block === LEAVES) {         ctx.fillStyle = "#2E8B57";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);         ctx.fillStyle = "#1E6B3F";         ctx.fillRect(dx + 4, dy + 4, 8, 8);         ctx.fillRect(dx + 18, dy + 16, 8, 8);       } else if (block === COAL || block === IRON || block === DIAMOND || block === EMERALD_ORE) {         ctx.fillStyle = "#7D7D7D";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);         ctx.fillStyle = ITEM_COLORS[block];         ctx.fillRect(dx + 5, dy + 6, 7, 7);         ctx.fillRect(dx + 18, dy + 8, 6, 6);         ctx.fillRect(dx + 11, dy + 19, 8, 7);       } else if (block === CHEST) {         ctx.fillStyle = "#B57836";         ctx.fillRect(dx + 2, dy + 4, TILE_SIZE - 4, TILE_SIZE - 4);         ctx.strokeStyle = "#4A2E10";         ctx.strokeRect(dx + 2, dy + 4, TILE_SIZE - 4, TILE_SIZE - 4);         ctx.fillStyle = "#DDDDDD";         ctx.fillRect(dx + 14, dy + 12, 4, 6);       } else if (block === TNT) {         ctx.fillStyle = "#D82828";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);         ctx.fillStyle = "#FFFFFF";         ctx.fillRect(dx, dy + 10, TILE_SIZE, 12);         ctx.fillStyle = "#111111";         ctx.font = "bold 10px sans-serif";         ctx.fillText("TNT", dx + 6, dy + 20);       } else if (block === PORTAL) {         ctx.fillStyle = "rgba(150, 30, 255, 0.7)";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);       } else if (block === GLASS) {         ctx.fillStyle = "rgba(190, 235, 250, 0.35)";         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);         ctx.strokeStyle = "#FFFFFF";         ctx.strokeRect(dx + 1, dy + 1, TILE_SIZE - 2, TILE_SIZE - 2);       } else {         ctx.fillStyle = ITEM_COLORS[block];         ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);       }        if (block !== WOOD && block !== GLASS && block !== PORTAL) {         ctx.strokeStyle = "rgba(0,0,0,0.18)";         ctx.strokeRect(dx, dy, TILE_SIZE, TILE_SIZE);       }     }   }    // 点火中TNTと飛んでいる矢の描画   for (let t of tnts) {     let tx = Math.floor(t.x - camX), ty = Math.floor(t.y - camY);     ctx.fillStyle = (Math.floor(t.fuse / 5) % 2 === 0) ? "#FFFFFF" : "#D82828";     ctx.fillRect(tx, ty, TILE_SIZE, TILE_SIZE);   }   ctx.fillStyle = "#E0C090";   for (let a of arrows) {     ctx.fillRect(a.x - camX - 4, a.y - camY - 2, 10, 4);   }    // 村人・モブ・プレイヤー描画   if (dimension === "overworld") {     for (let v of villagers) {       let vx = Math.floor(v.x - camX), vy = Math.floor(v.y - camY);       ctx.fillStyle = "#5C3A21";       ctx.fillRect(vx + 2, vy + 14, player.w - 4, 32);       ctx.fillStyle = "#D49A6A";       ctx.fillRect(vx + 3, vy, player.w - 6, 14);       ctx.fillStyle = "#10A830";       ctx.fillRect(vx + 5, vy + 5, 3, 3);       ctx.fillRect(vx + 14, vy + 5, 3, 3);       ctx.fillStyle = "#B87A4A";       ctx.fillRect(vx + 9, vy + 7, 4, 7);     }   }    for (let m of mobs) {     let mx = Math.floor(m.x - camX), my = Math.floor(m.y - camY);     if (m.type === "creeper") {       let flash = m.fuse > 0 && Math.floor(m.fuse / 4) % 2 === 0;       ctx.fillStyle = flash ? "#FFFFFF" : (m.hitFlash > 0 ? "#FF2222" : "#28B428");       ctx.fillRect(mx + 3, my, player.w - 6, 14);       ctx.fillRect(mx + 4, my + 14, player.w - 8, 22);       ctx.fillRect(mx + 2, my + 36, player.w - 4, 10);       ctx.fillStyle = "#111111";       ctx.fillRect(mx + 5, my + 4, 3, 3);       ctx.fillRect(mx + 14, my + 4, 3, 3);       ctx.fillRect(mx + 8, my + 8, 6, 4);     } else {       ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#4A9E4A";       ctx.fillRect(mx + 3, my, player.w - 6, 14);       ctx.fillStyle = "#111111";       ctx.fillRect(mx + 5, my + 5, 3, 3);       ctx.fillRect(mx + 14, my + 5, 3, 3);       ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#008B8B";       ctx.fillRect(mx + 2, my + 14, player.w - 4, 18);       ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#3B328C";       ctx.fillRect(mx + 3, my + 32, player.w - 6, 14);     }   }    if (player.invTimer % 6 < 3) {     let px = Math.floor(player.x - camX), py = Math.floor(player.y - camY);     ctx.fillStyle = "#E0AC80";     ctx.fillRect(px + 3, py, player.w - 6, 14);     ctx.fillStyle = "#4A2E16";     ctx.fillRect(px + 3, py, player.w - 6, 4);     ctx.fillStyle = "#FFFFFF";     ctx.fillRect(px + 5, py + 6, 4, 3);     ctx.fillRect(px + 13, py + 6, 4, 3);     ctx.fillStyle = "#3B28CC";     ctx.fillRect(px + 7, py + 6, 2, 3);     ctx.fillRect(px + 13, py + 6, 2, 3);     ctx.fillStyle = "#00AAAA";     ctx.fillRect(px + 2, py + 14, player.w - 4, 18);     ctx.fillStyle = "#3232B4";     ctx.fillRect(px + 3, py + 32, player.w - 6, 14);   }    // 夜や地下の暗闇＆松明ライティング処理   let playerDepth = Math.floor(player.y / TILE_SIZE);   let darkAlpha = 0;   if (gameMode === 0) {  if (playerDepth > 48) darkAlpha = Math.min(0.88, (playerDepth - 48) * 0.05); else if (isNight() && dimension === "overworld") darkAlpha = 0.78; } if (darkAlpha > 0) { if (slots[selectedSlot].id === TORCH) { lightSources.push({ x: player.x - camX + 11, y: player.y - camY + 20, r: 160 }); } else { lightSources.push({ x: player.x - camX + 11, y: player.y - camY + 20, r: 65 }); } ctx.save(); ctx.fillStyle = "rgba(0, 0, 10, " + darkAlpha + ")"; ctx.fillRect(0, 0, WIDTH, HEIGHT); ctx.globalCompositeOperation = "destination-out"; for (let ls of lightSources) { let rg = ctx.createRadialGradient(ls.x, ls.y, 10, ls.x, ls.y, ls.r); rg.addColorStop(0, "rgba(0,0,0,1)"); rg.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(ls.x, ls.y, ls.r, 0, Math.PI * 2); ctx.fill(); } ctx.restore(); }   // ターゲット枠   if (!isInventoryOpen && !isTradingOpen && !isChatOpen) {     let wx = mouse.x + camX, wy = mouse.y + camY;     let onVillager = false;     if (dimension === "overworld") {       for (let v of villagers) {         if (wx >= v.x - 5 && wx <= v.x + player.w + 5 && wy >= v.y - 5 && wy <= v.y + player.h + 5) {           onVillager = true;           ctx.strokeStyle = "#10FF40";           ctx.lineWidth = 2;           ctx.strokeRect(v.x - camX - 2, v.y - camY - 2, player.w + 4, player.h + 4);           ctx.lineWidth = 1;         }       }     }     if (!onVillager) {       let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);       if (isWithinReach(tx, ty)) {         ctx.strokeStyle = "#FFFFFF";         ctx.lineWidth = 2;         ctx.strokeRect(tx * TILE_SIZE - camX, ty * TILE_SIZE - camY, TILE_SIZE, TILE_SIZE);         ctx.lineWidth = 1;       }     }   }    drawHUD();   if (isInventoryOpen) drawInventoryMenu();   if (isTradingOpen) drawTradingMenu(); }  function drawItemIcon(id, x, y, size) {   ctx.fillStyle = ITEM_COLORS[id];   if (id === WOOD_PICK || id === STONE_PICK || id === IRON_PICK || id === DIA_PICK) {     ctx.fillRect(x + size * 0.2, y + size * 0.1, size * 0.6, size * 0.18);     ctx.fillRect(x + size * 0.12, y + size * 0.22, size * 0.16, size * 0.15);     ctx.fillRect(x + size * 0.72, y + size * 0.22, size * 0.16, size * 0.15);     ctx.fillStyle = "#6E461E";     ctx.fillRect(x + size * 0.43, y + size * 0.28, size * 0.14, size * 0.62);   } else if (id === WOOD_SWORD || id === STONE_SWORD || id === IRON_SWORD || id === DIA_SWORD) {     ctx.fillRect(x + size * 0.42, y + size * 0.08, size * 0.16, size * 0.58);     ctx.fillStyle = "#6E461E";     ctx.fillRect(x + size * 0.24, y + size * 0.66, size * 0.52, size * 0.1);     ctx.fillRect(x + size * 0.43, y + size * 0.76, size * 0.14, size * 0.18);   } else if (id === BOW) {     ctx.strokeStyle = "#966432";     ctx.lineWidth = 3;     ctx.beginPath();     ctx.arc(x + size * 0.35, y + size * 0.5, size * 0.35, -Math.PI / 2, Math.PI / 2);     ctx.stroke();     ctx.strokeStyle = "#FFFFFF";     ctx.lineWidth = 1;     ctx.beginPath();     ctx.moveTo(x + size * 0.35, y + size * 0.15);     ctx.lineTo(x + size * 0.35, y + size * 0.85);     ctx.stroke();   } else if (id === ARROW) {     ctx.fillStyle = "#8B5A2B";     ctx.fillRect(x + size * 0.45, y + size * 0.2, size * 0.1, size * 0.65);     ctx.fillStyle = "#CCCCCC";     ctx.fillRect(x + size * 0.38, y + size * 0.1, size * 0.24, size * 0.15);   } else if (id === STICK) {     ctx.fillRect(x + size * 0.43, y + size * 0.12, size * 0.14, size * 0.76);   } else if (id === TORCH) {     ctx.fillStyle = "#6E461E";     ctx.fillRect(x + size * 0.43, y + size * 0.35, size * 0.14, size * 0.55);     ctx.fillStyle = "#FFD700";     ctx.fillRect(x + size * 0.34, y + size * 0.14, size * 0.32, size * 0.25);   } else if (id === EMERALD) {     ctx.fillStyle = "#10C840";     ctx.beginPath();     ctx.moveTo(x + size * 0.5, y + size * 0.1);     ctx.lineTo(x + size * 0.82, y + size * 0.5);     ctx.lineTo(x + size * 0.5, y + size * 0.9);     ctx.lineTo(x + size * 0.18, y + size * 0.5);     ctx.closePath();     ctx.fill();   } else {     ctx.fillRect(x + size * 0.15, y + size * 0.15, size * 0.7, size * 0.7);     ctx.strokeStyle = "rgba(0,0,0,0.3)";     ctx.strokeRect(x + size * 0.15, y + size * 0.15, size * 0.7, size * 0.7);   } }  function drawHUD() {   let slotSize = 48;   let startX = (WIDTH - slotSize * 9) / 2;   let startY = HEIGHT - slotSize - 15;    for (let i = 0; i < 9; i++) {     let x = startX + i * slotSize;     let item = slots[i];     ctx.fillStyle = "rgba(25,25,25,0.8)";     ctx.fillRect(x, startY, slotSize, slotSize);      ctx.strokeStyle = i === selectedSlot ? "#FFFF00" : "#777777";     ctx.lineWidth = i === selectedSlot ? 3 : 1.5;     ctx.strokeRect(x, startY, slotSize, slotSize);     ctx.lineWidth = 1;      if (item.id !== AIR && item.count > 0) {       drawItemIcon(item.id, x + 6, startY + 4, 36);       ctx.fillStyle = "#FFFFFF";       ctx.font = "bold 12px sans-serif";       ctx.fillText(item.count, x + 5, startY + slotSize - 5);     }   }    if (gameMode === 0) {     for (let i = 0; i < player.maxHp / 2; i++) {       let hx = startX + i * 20, hy = startY - 24;       ctx.fillStyle = "#333";       ctx.fillRect(hx, hy, 16, 16);       if (player.hp >= (i + 1) * 2) {         ctx.fillStyle = "#E61919";         ctx.fillRect(hx + 1, hy + 1, 14, 14);       } else if (player.hp === i * 2 + 1) {         ctx.fillStyle = "#E61919";         ctx.fillRect(hx + 1, hy + 1, 7, 14);       }     }   }    let cur = slots[selectedSlot];   let nameText = cur.id === AIR ? "なし" : ITEM_NAMES[cur.id] + " (" + cur.count + "個)";   ctx.fillStyle = (isNight() || dimension === "nether") ? "#FFFFFF" : "#111111";   ctx.font = "bold 15px sans-serif";   let modeStr = gameMode === 1 ? "クリエイティブ" : "サバイバル";   let dimStr = dimension === "nether" ? "ネザー" : (isNight() ? "夜" : "昼");   ctx.fillText("モード: " + modeStr + " | 世界: " + dimStr + " | 選択中: " + nameText, 20, 28);   ctx.font = "13px sans-serif";   ctx.fillText("A/D:移動 Space:ジャンプ C/E:バッグ・クラフト 右クリック:設置・チェスト・村人交易・TNT点火・弓発射 /:コマンド", 20, 50);    if (chatTimer > 0) {     ctx.fillStyle = "rgba(0,0,0,0.75)";     ctx.fillRect(20, HEIGHT - 130, 660, 32);     ctx.fillStyle = "#FFFF55";     ctx.font = "15px sans-serif";     ctx.fillText(chatMessage, 30, HEIGHT - 108);   } }  function drawSlotBox(x, y, size, item) {   ctx.fillStyle = "#8B8B8B";   ctx.fillRect(x, y, size, size);   ctx.strokeStyle = "#373737";   ctx.strokeRect(x, y, size, size);   if (item && item.id !== AIR && item.count > 0) {     drawItemIcon(item.id, x + 4, y + 4, size - 8);     ctx.fillStyle = "#FFFFFF";     ctx.font = "bold 11px sans-serif";     ctx.fillText(item.count, x + 4, y + size - 4);   } }  function drawInventoryMenu() {   let boxW = 860, boxH = 560;   let bx = (WIDTH - boxW) / 2, by = (HEIGHT - boxH) / 2;    ctx.fillStyle = "#C6C6C6";   ctx.fillRect(bx, by, boxW, boxH);   ctx.strokeStyle = "#373737";   ctx.lineWidth = 4;   ctx.strokeRect(bx, by, boxW, boxH);   ctx.lineWidth = 1;    ctx.fillStyle = "#222222";   ctx.font = "bold 17px sans-serif";    if (activeChestKey) {     ctx.fillText("チェスト収納 (クリックでアイテム移動 / CまたはEscで閉じる)", bx + 20, by + 32);     let chestSlots = chests[activeChestKey];     for (let i = 0; i < 18; i++) {       let sx = bx + 20 + (i % 9) * 52;       let sy = by + 50 + Math.floor(i / 9) * 52;       drawSlotBox(sx, sy, 46, chestSlots[i]);     }   } else {     let near = isNearCraftingTable();     ctx.fillText(near ? "作業台クラフト (クリックで作成 / CまたはEscで閉じる)" : "手持ちクラフト (作業台の近くで全レシピ解放)", bx + 20, by + 32);     for (let i = 0; i < RECIPES.length; i++) {       let r = RECIPES[i];       let outId = r[0], outCnt = r[1], reqTable = r[2], in1 = r[3], cnt1 = r[4], in2 = r[5], cnt2 = r[6];       let col = i % 2, row = Math.floor(i / 2);       let rx = bx + 20 + col * 410, ry = by + 45 + row * 31;       let canCraft = (!reqTable || near) && countItem(in1) >= cnt1 && (in2 === 0 || countItem(in2) >= cnt2);        ctx.fillStyle = canCraft ? "#7A7A7A" : "#505050";       ctx.fillRect(rx, ry, 400, 27);       ctx.strokeStyle = "#373737";       ctx.strokeRect(rx, ry, 400, 27);        drawItemIcon(outId, rx + 4, ry + 2, 22);       ctx.fillStyle = canCraft ? "#FFFFFF" : "#AAAAAA";       ctx.font = "bold 11px sans-serif";       let reqText = ITEM_NAMES[in1] + "x" + cnt1 + (in2 > 0 ? " + " + ITEM_NAMES[in2] + "x" + cnt2 : "");       ctx.fillText(ITEM_NAMES[outId] + " x" + outCnt + " [" + reqText + "]", rx + 32, ry + 18);     }   }    // 下半分：プレイヤーの36スロット（27バッグ＋9ホットバー）   ctx.fillStyle = "#222222";   ctx.font = "bold 14px sans-serif";   ctx.fillText("インベントリ（左クリックで掴む・置く / 右クリックで1個ずつ置く）", bx + 20, by + 345);    for (let i = 9; i < 36; i++) {     let idx = i - 9;     let sx = bx + 20 + (idx % 9) * 52;     let sy = by + 360 + Math.floor(idx / 9) * 50;     drawSlotBox(sx, sy, 46, slots[i]);   }   for (let i = 0; i < 9; i++) {     let sx = bx + 20 + i * 52;     let sy = by + 505;     drawSlotBox(sx, sy, 46, slots[i]);   }    // マウスで掴んでいるアイテムを描画   if (cursorItem.id !== AIR && cursorItem.count > 0) {     drawItemIcon(cursorItem.id, mouse.x - 16, mouse.y - 16, 32);     ctx.fillStyle = "#FFFFFF";     ctx.font = "bold 12px sans-serif";     ctx.fillText(cursorItem.count, mouse.x + 8, mouse.y + 14);   } }  function drawTradingMenu() {   let boxW = 680, boxH = 440;   let bx = (WIDTH - boxW) / 2, by = (HEIGHT - boxH) / 2;    ctx.fillStyle = "#C6C6C6";   ctx.fillRect(bx, by, boxW, boxH);   ctx.strokeStyle = "#373737";   ctx.lineWidth = 4;   ctx.strokeRect(bx, by, boxW, boxH);   ctx.lineWidth = 1;    ctx.fillStyle = "#222222";   ctx.font = "bold 18px sans-serif";   ctx.fillText("村人との交易 (クリックで交換 / EscまたはCで閉じる)", bx + 20, by + 35);   ctx.font = "13px sans-serif";   ctx.fillText("所持エメラルド: " + (gameMode === 1 ? "∞" : countItem(EMERALD) + "個"), bx + 20, by + 58);    for (let i = 0; i < TRADES.length; i++) {     let t = TRADES[i];     let giveId = t[0], giveCnt = t[1], getId = t[2], getCnt = t[3];     let col = i % 2, row = Math.floor(i / 2);     let tx = bx + 20 + col * 325, ty = by + 75 + row * 68;     let canTrade = countItem(giveId) >= giveCnt || gameMode === 1;      ctx.fillStyle = canTrade ? "#7A7A7A" : "#505050";     ctx.fillRect(tx, ty, 315, 58);     ctx.strokeStyle = "#373737";     ctx.strokeRect(tx, ty, 315, 58);      drawItemIcon(giveId, tx + 10, ty + 12, 32);     ctx.fillStyle = "#FFFFFF";     ctx.font = "bold 13px sans-serif";     ctx.fillText(ITEM_NAMES[giveId] + " x" + giveCnt, tx + 46, ty + 33);     ctx.fillText("→", tx + 148, ty + 33);     drawItemIcon(getId, tx + 170, ty + 12, 32);     ctx.fillText(ITEM_NAMES[getId] + " x" + getCnt, tx + 206, ty + 33);   } }  function isNearCraftingTable() {   let px = Math.floor(player.x / TILE_SIZE), py = Math.floor(player.y / TILE_SIZE);   for (let x = px - 3; x <= px + 3; x++) {     for (let y = py - 3; y <= py + 3; y++) {       if (getBlock(x, y) === CRAFT_TABLE) return true;     }   }   return false; }  function isWithinReach(tx, ty) {   if (ty < 0 || ty >= WORLD_HEIGHT) return false;   if (gameMode === 1) return true;   let dist = Math.hypot((player.x + player.w / 2) - (tx * TILE_SIZE + TILE_SIZE / 2),                         (player.y + player.h / 2) - (ty * TILE_SIZE + TILE_SIZE / 2));   return dist <= TILE_SIZE * 5.0; }  // スロットクリック処理（掴む・置く・スタック合成・増殖防止） function handleSlotClick(slotObj, isRightClick) {   if (!isRightClick) {     if (cursorItem.id === AIR) {       if (slotObj.id !== AIR) {         cursorItem = { id: slotObj.id, count: slotObj.count };         slotObj.id = AIR;         slotObj.count = 0;       }     } else {       if (slotObj.id === AIR) {         slotObj.id = cursorItem.id;         slotObj.count = cursorItem.count;         cursorItem = { id: AIR, count: 0 };       } else if (slotObj.id === cursorItem.id && slotObj.count < 64) {         let add = Math.min(64 - slotObj.count, cursorItem.count);         slotObj.count += add;         cursorItem.count -= add;         if (cursorItem.count === 0) cursorItem.id = AIR;       } else {         let temp = { id: slotObj.id, count: slotObj.count };         slotObj.id = cursorItem.id;         slotObj.count = cursorItem.count;         cursorItem = temp;       }     }   } else {     if (cursorItem.id === AIR && slotObj.id !== AIR) {       let half = Math.ceil(slotObj.count / 2);       cursorItem = { id: slotObj.id, count: half };       slotObj.count -= half;       if (slotObj.count === 0) slotObj.id = AIR;     } else if (cursorItem.id !== AIR) {       if (slotObj.id === AIR) {         slotObj.id = cursorItem.id;         slotObj.count = 1;         cursorItem.count--;         if (cursorItem.count === 0) cursorItem.id = AIR;       } else if (slotObj.id === cursorItem.id && slotObj.count < 64) {         slotObj.count++;         cursorItem.count--;         if (cursorItem.count === 0) cursorItem.id = AIR;       }     }   } }  function executeCommand(cmd) {   let parts = cmd.trim().toLowerCase().split(/\s+/);   if (parts[0] === "/gamemode") {     if (parts[1] === "1" || parts[1] === "creative") {       gameMode = 1;       showChat("ゲームモードを クリエイティブ に変更しました");     } else if (parts[1] === "0" || parts[1] === "survival") {       gameMode = 0;       player.fallStartY = player.y;       showChat("ゲームモードを サバイバル に変更しました");     }   } else if (parts[0] === "/time" && parts[1] === "set") {     if (parts[2] === "day") { worldTime = 1500; showChat("時間を 昼 に設定しました"); }     else if (parts[2] === "night") { worldTime = DAY_LENGTH / 2 + 500; showChat("時間を 夜 に設定しました"); }   } else if (parts[0] === "/give" && parts[1] === "all") {     for (let i = 1; i < ITEM_NAMES.length - 1; i++) giveItem(i, 64);     showChat("全アイテムを64個ずつ付与しました");   } else if (parts[0] === "/tp") {     if (parts[1] === "village") {       dimension = "overworld";       ensureChunk("overworld", 1);       player.x = 44 * TILE_SIZE;       player.y = 38 * TILE_SIZE;       player.vy = 0;       showChat("村へテレポートしました！");     } else if (parts[1] === "nether") {       switchDimension("nether");     } else if (parts[1] === "overworld") {       switchDimension("overworld");     }   } else if (parts[0] === "/heal") {     player.hp = player.maxHp;     showChat("体力を全回復しました");   } else {     showChat("コマンド: /gamemode 1, /time set day, /give all, /tp village, /tp nether, /heal");   } }  function showChat(msg) {   chatMessage = msg;   chatTimer = 240; }  canvas.addEventListener("contextmenu", e => e.preventDefault()); canvas.addEventListener("mousemove", e => {   let rect = canvas.getBoundingClientRect();   mouse.x = e.clientX - rect.left;   mouse.y = e.clientY - rect.top; });  canvas.addEventListener("mousedown", e => {   initAudio();   if (isChatOpen) return;   let isRight = e.button === 2;    // 画面下のホットバー直接クリック   let slotSize = 48;   let startX = (WIDTH - slotSize * 9) / 2;   let startY = HEIGHT - slotSize - 15;   if (!isInventoryOpen && !isTradingOpen && mouse.y >= startY && mouse.y <= startY + slotSize && mouse.x >= startX && mouse.x <= startX + slotSize * 9) {     selectedSlot = Math.floor((mouse.x - startX) / slotSize);     return;   }    // 交易メニュークリック   if (isTradingOpen) {     let boxW = 680, boxH = 440;     let bx = (WIDTH - boxW) / 2, by = (HEIGHT - boxH) / 2;     for (let i = 0; i < TRADES.length; i++) {       let t = TRADES[i];       let giveId = t[0], giveCnt = t[1], getId = t[2], getCnt = t[3];       let col = i % 2, row = Math.floor(i / 2);       let tx = bx + 20 + col * 325, ty = by + 75 + row * 68;       if (mouse.x >= tx && mouse.x <= tx + 315 && mouse.y >= ty && mouse.y <= ty + 58) {         if (countItem(giveId) >= giveCnt || gameMode === 1) {           consumeItem(giveId, giveCnt);           giveItem(getId, getCnt);           playSound("place");         }         return;       }     }     return;   }    // インベントリ＆チェスト＆クラフトクリック   if (isInventoryOpen) {     let boxW = 860, boxH = 560;     let bx = (WIDTH - boxW) / 2, by = (HEIGHT - boxH) / 2;      if (activeChestKey) {       let chestSlots = chests[activeChestKey];       for (let i = 0; i < 18; i++) {         let sx = bx + 20 + (i % 9) * 52;         let sy = by + 50 + Math.floor(i / 9) * 52;         if (mouse.x >= sx && mouse.x <= sx + 46 && mouse.y >= sy && mouse.y <= sy + 46) {           handleSlotClick(chestSlots[i], isRight);           return;         }       }     } else {       let near = isNearCraftingTable();       for (let i = 0; i < RECIPES.length; i++) {         let r = RECIPES[i];         let outId = r[0], outCnt = r[1], reqTable = r[2], in1 = r[3], cnt1 = r[4], in2 = r[5], cnt2 = r[6];         let col = i % 2, row = Math.floor(i / 2);         let rx = bx + 20 + col * 410, ry = by + 45 + row * 31;         if (mouse.x >= rx && mouse.x <= rx + 400 && mouse.y >= ry && mouse.y <= ry + 27) {           if ((!reqTable || near) && countItem(in1) >= cnt1 && (in2 === 0 || countItem(in2) >= cnt2)) {             consumeItem(in1, cnt1);             if (in2 > 0) consumeItem(in2, cnt2);             giveItem(outId, outCnt);             playSound("place");           }           return;         }       }     }      for (let i = 9; i < 36; i++) {       let idx = i - 9;       let sx = bx + 20 + (idx % 9) * 52;       let sy = by + 360 + Math.floor(idx / 9) * 50;       if (mouse.x >= sx && mouse.x <= sx + 46 && mouse.y >= sy && mouse.y <= sy + 46) {         handleSlotClick(slots[i], isRight);         return;       }     }     for (let i = 0; i < 9; i++) {       let sx = bx + 20 + i * 52;       let sy = by + 505;       if (mouse.x >= sx && mouse.x <= sx + 46 && mouse.y >= sy && mouse.y <= sy + 46) {         handleSlotClick(slots[i], isRight);         return;       }     }     return;   }    let wx = mouse.x + camX, wy = mouse.y + camY;   let heldSlot = slots[selectedSlot];   let held = heldSlot.id;    if (!isRight) {     // 左クリック：モブ攻撃     for (let i = mobs.length - 1; i >= 0; i--) {       let m = mobs[i];       if (wx >= m.x - 5 && wx <= m.x + player.w + 5 && wy >= m.y - 5 && wy <= m.y + player.h + 5 &&           Math.hypot(player.x - m.x, player.y - m.y) <= TILE_SIZE * 4.5) {         let dmg = 2;         if (held === WOOD_SWORD || held === WOOD_PICK) dmg = 4;         if (held === STONE_SWORD || held === STONE_PICK) dmg = 6;         if (held === IRON_SWORD || held === IRON_PICK) dmg = 9;         if (held === DIA_SWORD || held === DIA_PICK) dmg = 14;         if (gameMode === 1) dmg = 999;         m.hp -= dmg;         m.hitFlash = 10;         m.vy = -4.0;         playSound("hit");         if (m.hp <= 0) mobs.splice(i, 1);         return;       }     }      // 左クリック：採掘     let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);     if (!isWithinReach(tx, ty)) return;     let target = getBlock(tx, ty);     if (target !== AIR && (target !== BEDROCK || gameMode === 1)) {       if (gameMode === 0) {         let hard = (target === STONE || target === COAL || target === IRON || target === DIAMOND || target === EMERALD_ORE || target === OBSIDIAN || target === NETHERRACK);         let hasPick = [WOOD_PICK, STONE_PICK, IRON_PICK, DIA_PICK].includes(held);         if (hard && !hasPick) return;         if ((target === DIAMOND || target === EMERALD_ORE) && held !== IRON_PICK && held !== DIA_PICK) return;         if (target === OBSIDIAN && held !== DIA_PICK) return;          let dropId = target === EMERALD_ORE ? EMERALD : target;         giveItem(dropId, 1);       }       if (target === CHEST) delete chests[dimension + "_" + tx + "_" + ty];       setBlock(tx, ty, AIR);       playSound("dig");     }   } else {     // 右クリック：村人交易     if (dimension === "overworld") {       for (let v of villagers) {         if (wx >= v.x - 8 && wx <= v.x + player.w + 8 && wy >= v.y - 8 && wy <= v.y + player.h + 8 &&             Math.hypot(player.x - v.x, player.y - v.y) <= TILE_SIZE * 5.0) {           isTradingOpen = true;           return;         }       }     }      // 右クリック：弓矢の発射     if (held === BOW && (countItem(ARROW) > 0 || gameMode === 1)) {       consumeItem(ARROW, 1);       let angle = Math.atan2(wy - (player.y + 16), wx - (player.x + 11));       arrows.push({ x: player.x + 11, y: player.y + 16, vx: Math.cos(angle) * 14, vy: Math.sin(angle) * 14 });       playSound("bow");       return;     }      let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);     if (!isWithinReach(tx, ty)) return;     let target = getBlock(tx, ty);      // 右クリック：チェストを開く     if (target === CHEST) {       activeChestKey = dimension + "_" + tx + "_" + ty;       if (!chests[activeChestKey]) chests[activeChestKey] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0 }));       isInventoryOpen = true;       return;     }      // 右クリック：TNT点火     if (target === TNT) {       setBlock(tx, ty, AIR);        tnts.push({ x: tx * TILE_SIZE, y: ty * TILE_SIZE, fuse: 80 });       playSound("dig");       return;     }      // 右クリック：黒曜石枠にたいまつを使うとネザーゲート開通     if (target === OBSIDIAN && held === TORCH) {       for (let dy = -2; dy <= 2; dy++) {         if (getBlock(tx, ty + dy) === AIR) setBlock(tx, ty + dy, PORTAL);       }       playSound("boom");       return;     }      // 右クリック：ブロック設置     if (!NON_BLOCK_ITEMS.includes(held) && held !== AIR && target === AIR && (heldSlot.count > 0 || gameMode === 1)) {       setBlock(tx, ty, held);       if (checkCollision(player.x, player.y, player.w, player.h)) {         setBlock(tx, ty, AIR);       } else {         if (held === CHEST) {           chests[dimension + "_" + tx + "_" + ty] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0 }));         }         if (gameMode === 0) {           heldSlot.count--;           if (heldSlot.count === 0) heldSlot.id = AIR;         }         playSound("place");       }     }   } });  window.addEventListener("keydown", e => {   initAudio();   if (isChatOpen) {     if (e.code === "Enter") {       if (chatInput.value.trim() !== "") executeCommand(chatInput.value);       chatInput.value = "";       chatBox.style.display = "none";       isChatOpen = false;     } else if (e.code === "Escape") {       chatBox.style.display = "none";       isChatOpen = false;     }     return;   }    if (e.code === "Escape") {     if (cursorItem.id !== AIR) { giveItem(cursorItem.id, cursorItem.count); cursorItem = { id: AIR, count: 0 }; }     isInventoryOpen = false;     isTradingOpen = false;     activeChestKey = null;     return;   }    if (e.code === "KeyT" || e.key === "/") {     e.preventDefault();     isChatOpen = true;     isInventoryOpen = false;     isTradingOpen = false;     chatBox.style.display = "block";     chatInput.value = e.key === "/" ? "/" : "";     chatInput.focus();     return;   }    if (e.code === "KeyC" || e.code === "KeyE") {     if (isTradingOpen) { isTradingOpen = false; return; }     if (isInventoryOpen) {       if (cursorItem.id !== AIR) { giveItem(cursorItem.id, cursorItem.count); cursorItem = { id: AIR, count: 0 }; }       isInventoryOpen = false;       activeChestKey = null;     } else {       activeChestKey = null;       isInventoryOpen = true;     }     return;   }    keys[e.code] = true;   if (e.code >= "Digit1" && e.code <= "Digit9") selectedSlot = parseInt(e.key) - 1; });  window.addEventListener("keyup", e => { keys[e.code] = false; }); canvas.addEventListener("wheel", e => {   if (!isInventoryOpen && !isTradingOpen && !isChatOpen) {     selectedSlot = (selectedSlot + (e.deltaY > 0 ? 1 : -1) + 9) % 9;   } });  spawnPlayer(); giveItem(WOOD, 5); giveItem(TORCH, 4);  function loop() {   update();   draw();   requestAnimationFrame(loop); } loop(); </script> </body> </html>
+# 2D Minecraft - Ultimate Edition (サバイバル強化・モバイル対応版)
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>2D Minecraft - Ultimate Edition</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #080808;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Segoe UI', sans-serif;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    /* コマンド入力ボックス */
+    #chatBox {
+      position: fixed;
+      top: 15%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 90%;
+      max-width: 680px;
+      display: none;
+      z-index: 100;
+    }
+    #chatInput {
+      width: 100%;
+      padding: 12px;
+      font-size: 16px;
+      background: rgba(0, 0, 0, 0.9);
+      color: #fff;
+      border: 2px solid #aaa;
+      border-radius: 6px;
+      outline: none;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    /* モバイル・タッチ操作用オーバーレイUI */
+    #touchControls {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 50;
+    }
+    .touch-btn {
+      pointer-events: auto;
+      background: rgba(30, 30, 30, 0.55);
+      color: #fff;
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      border-radius: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-weight: bold;
+      font-size: 18px;
+      backdrop-filter: blur(2px);
+      transition: background 0.1s, transform 0.1s;
+    }
+    .touch-btn:active, .touch-btn.active {
+      background: rgba(255, 255, 255, 0.35);
+      transform: scale(0.95);
+    }
+    /* 左下：移動ボタン */
+    #dpad {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      display: flex;
+      gap: 12px;
+    }
+    .move-btn {
+      width: 58px;
+      height: 58px;
+      font-size: 24px;
+    }
+    /* 右下：アクションボタン */
+    #actionPad {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    .action-row {
+      display: flex;
+      gap: 10px;
+    }
+    .act-btn {
+      width: 58px;
+      height: 58px;
+      font-size: 14px;
+    }
+    /* 右上：メニュー＆モード切替 */
+    #topMenu {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      gap: 8px;
+    }
+    .top-btn {
+      padding: 8px 12px;
+      font-size: 13px;
+      border-radius: 8px;
+    }
+    #btnTouchMode.mode-place {
+      border-color: #55ff55;
+      color: #aaffaa;
+    }
+    #btnTouchMode.mode-dig {
+      border-color: #ff5555;
+      color: #ffaaaa;
+    }
+    @media (min-width: 1024px) and (pointer: fine) {
+      #dpad, #actionPad {
+        opacity: 0.45;
+      }
+      #dpad:hover, #actionPad:hover {
+        opacity: 1;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="chatBox">
+    <input id="chatInput" type="text" placeholder="コマンド (/gamemode 1, /time set day, /give all, /tp village, /tp nether, /heal)">
+  </div>
+
+  <!-- モバイル＆クイック操作UI -->
+  <div id="touchControls">
+    <div id="topMenu">
+      <button id="btnTouchMode" class="touch-btn top-btn mode-dig">タップ: 採掘/攻撃</button>
+      <button id="btnBag" class="touch-btn top-btn">バッグ (E)</button>
+      <button id="btnChat" class="touch-btn top-btn">コマンド (/)</button>
+    </div>
+
+    <div id="dpad">
+      <button id="btnLeft" class="touch-btn move-btn">◀</button>
+      <button id="btnRight" class="touch-btn move-btn">▶</button>
+    </div>
+
+    <div id="actionPad">
+      <div class="action-row">
+        <button id="btnDown" class="touch-btn act-btn" style="display:none;">降下</button>
+        <button id="btnJump" class="touch-btn act-btn">▲<br>跳ぶ</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const chatBox = document.getElementById("chatBox");
+const chatInput = document.getElementById("chatInput");
+
+// レスポンシブ画面サイズ管理
+let WIDTH = window.innerWidth;
+let HEIGHT = window.innerHeight;
+const TILE_SIZE = 32;
+const WORLD_HEIGHT = 90;
+const CHUNK_SIZE = 32;
+
+function resizeCanvas() {
+  WIDTH = window.innerWidth;
+  HEIGHT = window.innerHeight;
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+// ブロック・アイテムID（サバイバル要素：原石、かまど、食料などを追加）
+const AIR = 0, GRASS = 1, DIRT = 2, STONE = 3, WOOD = 4, LEAVES = 5;
+const SAND = 6, SNOW = 7, COAL = 8, IRON = 9, DIAMOND = 10, EMERALD_ORE = 11;
+const PLANKS = 12, STICK = 13, CRAFT_TABLE = 14, CHEST = 15, TORCH = 16;
+const BRICK = 17, GLASS = 18, TNT = 19, OBSIDIAN = 20, PORTAL = 21;
+const NETHERRACK = 22, GLOWSTONE = 23, EMERALD = 24, ARROW = 25;
+const WOOD_PICK = 26, STONE_PICK = 27, IRON_PICK = 28, DIA_PICK = 29;
+const WOOD_SWORD = 30, STONE_SWORD = 31, IRON_SWORD = 32, DIA_SWORD = 33, BOW = 34, BEDROCK = 35;
+const FURNACE = 36, IRON_ORE = 37, RAW_MEAT = 38, COOKED_MEAT = 39, APPLE = 40;
+
+const ITEM_NAMES = [
+  "空気", "草ブロック", "土", "石", "原木", "葉",
+  "砂", "雪ブロック", "石炭", "鉄インゴット", "ダイヤ", "エメラルド鉱石",
+  "木材", "棒", "作業台", "チェスト", "たいまつ",
+  "レンガ", "ガラス", "TNT", "黒曜石", "ネザーゲート",
+  "ネザーラック", "グロウストーン", "エメラルド", "矢",
+  "木のツルハシ", "石のツルハシ", "鉄のツルハシ", "ダイヤツルハシ",
+  "木の剣", "石の剣", "鉄の剣", "ダイヤの剣", "弓", "岩盤",
+  "かまど", "鉄鉱石", "生肉", "焼き肉", "リンゴ"
+];
+
+const ITEM_COLORS = [
+  "#87CEEB", "#56B000", "#866043", "#808080", "#665132", "#2E8B57",
+  "#E6D690", "#F0F8FF", "#282828", "#E0C0A0", "#00FFFF", "#10C840",
+  "#C29A6B", "#8B5A2B", "#A06432", "#B57836", "#FFD700",
+  "#B22222", "#ADD8E6", "#D82828", "#201430", "#9020F0",
+  "#782020", "#FFE860", "#10C840", "#C0A080",
+  "#B48C5A", "#A0A0AA", "#EAEAEA", "#00FFFF",
+  "#B48C5A", "#A0A0AA", "#EAEAEA", "#00FFFF", "#966432", "#191919",
+  "#555555", "#C89B7B", "#D9534F", "#8B4513", "#E62E2E"
+];
+
+const NON_BLOCK_ITEMS = [
+  EMERALD, ARROW, STICK, WOOD_PICK, STONE_PICK, IRON_PICK, DIA_PICK,
+  WOOD_SWORD, STONE_SWORD, IRON_SWORD, DIA_SWORD, BOW,
+  IRON_ORE, RAW_MEAT, COOKED_MEAT, APPLE
+];
+
+const FOOD_VALUES = {
+  [APPLE]: 4,
+  [RAW_MEAT]: 3,
+  [COOKED_MEAT]: 8
+};
+
+const TOOL_MAX_DURABILITY = {
+  [WOOD_PICK]: 60, [WOOD_SWORD]: 60,
+  [STONE_PICK]: 132, [STONE_SWORD]: 132,
+  [IRON_PICK]: 251, [IRON_SWORD]: 251,
+  [DIA_PICK]: 1562, [DIA_SWORD]: 1562,
+  [BOW]: 385
+};
+
+// ブロックの硬さ（フレーム数基準）
+const BLOCK_HARDNESS = {
+  [TORCH]: 4, [LEAVES]: 12, [GLASS]: 15, [TNT]: 10,
+  [SAND]: 20, [DIRT]: 22, [GRASS]: 24, [SNOW]: 20,
+  [WOOD]: 55, [PLANKS]: 45, [CRAFT_TABLE]: 55, [CHEST]: 55,
+  [NETHERRACK]: 30, [GLOWSTONE]: 25,
+  [STONE]: 85, [FURNACE]: 95, [BRICK]: 95,
+  [COAL]: 100, [IRON_ORE]: 115, [IRON]: 115,
+  [DIAMOND]: 140, [EMERALD_ORE]: 140,
+  [OBSIDIAN]: 320, [PORTAL]: 999999, [BEDROCK]: 999999
+};
+
+// サウンドシステム
+let audioCtx = null;
+let bgmStarted = false;
+function initAudio() {
+  try {
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) audioCtx = new AudioContextClass();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+    if (audioCtx && !bgmStarted) {
+      bgmStarted = true;
+      playBGM();
+    }
+  } catch (e) {}
+}
+
+function playSound(type) {
+  if (!audioCtx || audioCtx.state !== "running") return;
+  try {
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    let now = audioCtx.currentTime;
+
+    if (type === "dig") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(50, now + 0.08);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+      osc.start(now); osc.stop(now + 0.08);
+    } else if (type === "step") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(60, now + 0.04);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.04);
+      osc.start(now); osc.stop(now + 0.04);
+    } else if (type === "place") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(300, now + 0.06);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.06);
+      osc.start(now); osc.stop(now + 0.06);
+    } else if (type === "eat") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.09);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.09);
+      osc.start(now); osc.stop(now + 0.09);
+    } else if (type === "hit") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.exponentialRampToValueAtTime(60, now + 0.12);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+      osc.start(now); osc.stop(now + 0.12);
+    } else if (type === "bow") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(500, now);
+      osc.frequency.exponentialRampToValueAtTime(150, now + 0.15);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+      osc.start(now); osc.stop(now + 0.15);
+    } else if (type === "boom") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(90, now);
+      osc.frequency.exponentialRampToValueAtTime(20, now + 0.45);
+      gain.gain.setValueAtTime(0.35, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
+      osc.start(now); osc.stop(now + 0.45);
+    }
+  } catch (e) {}
+}
+
+function playBGM() {
+  const notes = [261.63, 329.63, 392.00, 493.88, 523.25, 493.88, 392.00, 329.63];
+  let idx = 0;
+  setInterval(() => {
+    if (!audioCtx || audioCtx.state !== "running") return;
+    try {
+      let osc = audioCtx.createOscillator();
+      let gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = notes[idx % notes.length];
+      gain.gain.setValueAtTime(0.025, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.4);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 1.4);
+      idx++;
+    } catch (e) {}
+  }, 1600);
+}
+
+// ディメンションとワールドデータ
+let dimension = "overworld";
+let worlds = { overworld: {}, nether: {} };
+let generatedChunks = { overworld: {}, nether: {} };
+let chests = {};
+
+// 36スロット制インベントリ（耐久度 dur プロパティ対応）
+let slots = Array.from({ length: 36 }, () => ({ id: AIR, count: 0, dur: 0 }));
+let cursorItem = { id: AIR, count: 0, dur: 0 };
+let activeChestKey = null;
+let selectedSlot = 0;
+
+let player = {
+  x: 16 * TILE_SIZE, y: 20 * TILE_SIZE, vx: 0, vy: 0, w: 22, h: 46,
+  onGround: false, hp: 20, maxHp: 20,
+  hunger: 20, maxHunger: 20, hungerTick: 0, regenTick: 0,
+  invTimer: 0, fallStartY: 0, isFalling: false
+};
+let gameMode = 0;
+let worldTime = 1500;
+const DAY_LENGTH = 21600;
+
+let mobs = []; // zombie, creeper, pig
+let villagers = [];
+let arrows = [];
+let tnts = [];
+let droppedItems = []; // 地面に落ちたアイテム（デス時・採掘時）
+let particles = []; // 採掘・食事パーティクル
+
+// 採掘進行状態
+let miningState = { active: false, tx: -1, ty: -1, progress: 0, max: 1, soundTick: 0 };
+
+let isInventoryOpen = false;
+let isTradingOpen = false;
+let isChatOpen = false;
+let chatMessage = "";
+let chatTimer = 0;
+
+let keys = {};
+let mouse = { x: -100, y: -100 };
+let camX = 0, camY = 0;
+let touchActionMode = "dig";
+
+// クラフト＆かまど精錬レシピ [完成品ID, 個数, 必要設備("none"|"table"|"furnace"), 素材1ID, 数1, 素材2ID, 数2]
+const RECIPES = [
+  [PLANKS, 4, "none", WOOD, 1, 0, 0],
+  [STICK, 4, "none", PLANKS, 2, 0, 0],
+  [CRAFT_TABLE, 1, "none", PLANKS, 4, 0, 0],
+  [TORCH, 4, "none", COAL, 1, STICK, 1],
+  [FURNACE, 1, "table", STONE, 8, 0, 0],
+  [CHEST, 1, "table", PLANKS, 8, 0, 0],
+  [IRON, 1, "furnace", IRON_ORE, 1, COAL, 1],
+  [COOKED_MEAT, 1, "furnace", RAW_MEAT, 1, COAL, 1],
+  [GLASS, 4, "furnace", SAND, 4, COAL, 1],
+  [BRICK, 4, "furnace", DIRT, 4, COAL, 1],
+  [TNT, 1, "table", SAND, 4, COAL, 2],
+  [BOW, 1, "table", STICK, 3, LEAVES, 3],
+  [ARROW, 4, "table", STICK, 1, STONE, 1],
+  [WOOD_PICK, 1, "table", PLANKS, 3, STICK, 2],
+  [STONE_PICK, 1, "table", STONE, 3, STICK, 2],
+  [IRON_PICK, 1, "table", IRON, 3, STICK, 2],
+  [DIA_PICK, 1, "table", DIAMOND, 3, STICK, 2],
+  [WOOD_SWORD, 1, "table", PLANKS, 2, STICK, 1],
+  [STONE_SWORD, 1, "table", STONE, 2, STICK, 1],
+  [IRON_SWORD, 1, "table", IRON, 2, STICK, 1],
+  [DIA_SWORD, 1, "table", DIAMOND, 2, STICK, 1]
+];
+
+const TRADES = [
+  [WOOD, 8, EMERALD, 1],
+  [STONE, 16, EMERALD, 1],
+  [COAL, 10, EMERALD, 1],
+  [IRON, 4, EMERALD, 1],
+  [EMERALD, 1, COOKED_MEAT, 6],
+  [EMERALD, 1, TORCH, 12],
+  [EMERALD, 1, ARROW, 16],
+  [EMERALD, 2, TNT, 2],
+  [EMERALD, 3, OBSIDIAN, 10],
+  [EMERALD, 5, DIA_PICK, 1]
+];
+
+function ensureColumn(dim, x) {
+  if (!worlds[dim][x]) {
+    worlds[dim][x] = Array(WORLD_HEIGHT).fill(AIR);
+  }
+}
+
+function ensureChunk(dim, cx) {
+  if (generatedChunks[dim][cx]) return;
+  generatedChunks[dim][cx] = true;
+
+  let startX = cx * CHUNK_SIZE;
+  let biome = Math.abs(cx) % 3;
+  if (cx === 1 || cx === 2) biome = 0;
+
+  for (let i = 0; i < CHUNK_SIZE; i++) {
+    let x = startX + i;
+    ensureColumn(dim, x);
+
+    if (dim === "overworld") {
+      let groundY = Math.floor(42 + Math.sin(x * 0.08) * 6 + Math.cos(x * 0.03) * 4);
+      if (cx === 1 || cx === 2) groundY = 42;
+
+      for (let y = 0; y < WORLD_HEIGHT; y++) {
+        if (worlds[dim][x][y] !== AIR) continue;
+
+        if (y === WORLD_HEIGHT - 1) worlds[dim][x][y] = BEDROCK;
+        else if (y < groundY) worlds[dim][x][y] = AIR;
+        else if (y === groundY) {
+          worlds[dim][x][y] = biome === 1 ? SAND : (biome === 2 ? SNOW : GRASS);
+        } else if (y < groundY + 4) {
+          worlds[dim][x][y] = biome === 1 ? SAND : DIRT;
+        } else {
+          let r = Math.random() * 100;
+          if (y > 68 && r < 2.2) worlds[dim][x][y] = DIAMOND;
+          else if (y > 62 && r < 3.5) worlds[dim][x][y] = EMERALD_ORE;
+          else if (y > 50 && r < 6.5) worlds[dim][x][y] = IRON_ORE;
+          else if (r < 9.5) worlds[dim][x][y] = COAL;
+          else worlds[dim][x][y] = STONE;
+        }
+      }
+
+      // 木の生成
+      if (biome !== 1 && cx !== 1 && cx !== 2 && i > 2 && i < CHUNK_SIZE - 3 && Math.random() < 0.12) {
+        let tb = groundY - 1;
+        let th = 3 + Math.floor(Math.random() * 2);
+        for (let ty = 0; ty < th; ty++) {
+          if (tb - ty >= 0) worlds[dim][x][tb - ty] = WOOD;
+        }
+        for (let lx = x - 2; lx <= x + 2; lx++) {
+          ensureColumn(dim, lx);
+          for (let ly = tb - th - 1; ly <= tb - th + 1; ly++) {
+            if (ly >= 0 && ly < WORLD_HEIGHT && worlds[dim][lx][ly] === AIR) {
+              worlds[dim][lx][ly] = LEAVES;
+            }
+          }
+        }
+      }
+
+      // 友好モブ（ブタ）の自然スポーン
+      if (biome === 0 && i === 16 && Math.random() < 0.65) {
+        mobs.push({
+          type: "pig", x: x * TILE_SIZE, y: (groundY - 2) * TILE_SIZE,
+          vx: 0, vy: 0, hp: 8, hitFlash: 0, onGround: false, fuse: 0, aiTimer: 0, dir: 1
+        });
+      }
+    } else {
+      let floorY = Math.floor(55 + Math.sin(x * 0.1) * 6);
+      let ceilY = Math.floor(15 + Math.cos(x * 0.1) * 5);
+      for (let y = 0; y < WORLD_HEIGHT; y++) {
+        if (y === 0 || y === WORLD_HEIGHT - 1) worlds[dim][x][y] = BEDROCK;
+        else if (y <= ceilY || y >= floorY) {
+          worlds[dim][x][y] = Math.random() < 0.08 ? GLOWSTONE : NETHERRACK;
+        }
+      }
+    }
+  }
+
+  // 村生成
+  if (dim === "overworld" && cx === 1) {
+    buildVillageHouse(36, 42);
+    buildVillageHouse(50, 42);
+    villagers.push({ x: 40 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: 1, timer: 0 });
+    villagers.push({ x: 46 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: -1, timer: 45 });
+    villagers.push({ x: 54 * TILE_SIZE, y: 39 * TILE_SIZE, vx: 0, vy: 0, dir: 1, timer: 90 });
+  }
+}
+
+function buildVillageHouse(sx, gy) {
+  for (let x = sx; x < sx + 9; x++) {
+    ensureColumn("overworld", x);
+    worlds.overworld[x][gy] = STONE;
+    for (let y = gy - 4; y < gy; y++) {
+      if (x === sx || x === sx + 8) {
+        worlds.overworld[x][y] = (y === gy - 4) ? BRICK : AIR;
+      } else if (y === gy - 4) {
+        worlds.overworld[x][y] = PLANKS;
+      } else if (y === gy - 2 && (x === sx + 3 || x === sx + 5)) {
+        worlds.overworld[x][y] = GLASS;
+      } else {
+        worlds.overworld[x][y] = AIR;
+      }
+    }
+    worlds.overworld[x][gy - 5] = BRICK;
+  }
+  worlds.overworld[sx + 4][gy - 3] = TORCH;
+  worlds.overworld[sx + 6][gy - 1] = FURNACE;
+  worlds.overworld[sx + 2][gy - 1] = CHEST;
+  let key = "overworld_" + (sx + 2) + "_" + (gy - 1);
+  chests[key] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0, dur: 0 }));
+  chests[key][0] = { id: EMERALD, count: 3, dur: 0 };
+  chests[key][1] = { id: APPLE, count: 5, dur: 0 };
+  chests[key][2] = { id: IRON, count: 4, dur: 0 };
+}
+
+function getBlock(x, y) {
+  if (y < 0 || y >= WORLD_HEIGHT) return BEDROCK;
+  let cx = Math.floor(x / CHUNK_SIZE);
+  ensureChunk(dimension, cx);
+  ensureColumn(dimension, x);
+  return worlds[dimension][x][y];
+}
+
+function setBlock(x, y, id) {
+  if (y < 0 || y >= WORLD_HEIGHT) return;
+  let cx = Math.floor(x / CHUNK_SIZE);
+  ensureChunk(dimension, cx);
+  ensureColumn(dimension, x);
+  worlds[dimension][x][y] = id;
+}
+
+// パーティクル生成
+function spawnParticles(wx, wy, color, count = 8) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: wx, y: wy,
+      vx: (Math.random() - 0.5) * 4.5,
+      vy: -Math.random() * 3.5 - 1,
+      size: 3 + Math.random() * 3,
+      color: color,
+      life: 20 + Math.floor(Math.random() * 15)
+    });
+  }
+}
+
+// ドロップアイテム生成
+function spawnDrop(wx, wy, id, count = 1, dur = 0) {
+  if (id === AIR || count <= 0) return;
+  if (dur === 0 && TOOL_MAX_DURABILITY[id]) dur = TOOL_MAX_DURABILITY[id];
+  droppedItems.push({
+    dim: dimension,
+    x: wx, y: wy,
+    vx: (Math.random() - 0.5) * 3,
+    vy: -3.5,
+    id: id,
+    count: count,
+    dur: dur,
+    pickupDelay: 25,
+    age: 0
+  });
+}
+
+// インベントリ追加（ツールはスタックしない）
+function giveItem(id, count, customDur = null) {
+  if (id === AIR || count <= 0) return true;
+  let isTool = Boolean(TOOL_MAX_DURABILITY[id]);
+
+  if (!isTool) {
+    for (let i = 0; i < 36; i++) {
+      if (slots[i].id === id && slots[i].count < 64) {
+        let add = Math.min(64 - slots[i].count, count);
+        slots[i].count += add;
+        count -= add;
+        if (count === 0) return true;
+      }
+    }
+  }
+
+  for (let i = 0; i < 36; i++) {
+    if (slots[i].id === AIR) {
+      let add = isTool ? 1 : Math.min(64, count);
+      slots[i].id = id;
+      slots[i].count = add;
+      slots[i].dur = customDur !== null ? customDur : (TOOL_MAX_DURABILITY[id] || 0);
+      count -= add;
+      if (count === 0) return true;
+    }
+  }
+  return count === 0;
+}
+
+function countItem(id) {
+  if (gameMode === 1) return 999;
+  let total = 0;
+  for (let s of slots) if (s.id === id) total += s.count;
+  return total;
+}
+
+function consumeItem(id, count) {
+  if (gameMode === 1) return;
+  for (let i = 35; i >= 0; i--) {
+    if (slots[i].id === id) {
+      let take = Math.min(slots[i].count, count);
+      slots[i].count -= take;
+      count -= take;
+      if (slots[i].count === 0) {
+        slots[i].id = AIR;
+        slots[i].dur = 0;
+      }
+      if (count === 0) return;
+    }
+  }
+}
+
+// ツール耐久度消費
+function damageHeldTool(amount = 1) {
+  if (gameMode === 1) return;
+  let s = slots[selectedSlot];
+  if (s.id !== AIR && TOOL_MAX_DURABILITY[s.id]) {
+    s.dur -= amount;
+    if (s.dur <= 0) {
+      playSound("hit");
+      spawnParticles(player.x + 11, player.y + 20, ITEM_COLORS[s.id], 12);
+      s.id = AIR;
+      s.count = 0;
+      s.dur = 0;
+      showChat("道具が壊れてしまった！");
+    }
+  }
+}
+
+// プレイヤーの死亡とリスポーン処理（サバイバル時はアイテムをその場にドロップ）
+function killAndRespawnPlayer(reasonMsg) {
+  if (gameMode === 0) {
+    for (let i = 0; i < 36; i++) {
+      if (slots[i].id !== AIR && slots[i].count > 0) {
+        spawnDrop(player.x + 10, player.y + 16, slots[i].id, slots[i].count, slots[i].dur);
+        slots[i] = { id: AIR, count: 0, dur: 0 };
+      }
+    }
+    showChat(reasonMsg || "力尽きてしまった！所持品をその場に落としました");
+  }
+  spawnPlayer();
+}
+
+function spawnPlayer() {
+  dimension = "overworld";
+  ensureChunk("overworld", 0);
+  for (let y = 0; y < WORLD_HEIGHT; y++) {
+    let b = getBlock(10, y);
+    if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH) {
+      player.x = 10 * TILE_SIZE + (TILE_SIZE - player.w) / 2;
+      player.y = y * TILE_SIZE - player.h;
+      break;
+    }
+  }
+  player.hp = player.maxHp;
+  player.hunger = player.maxHunger;
+  player.hungerTick = 0;
+  player.regenTick = 0;
+  player.vx = 0;
+  player.vy = 0;
+  player.isFalling = false;
+  miningState.active = false;
+}
+
+function isNight() {
+  return dimension === "nether" || worldTime >= DAY_LENGTH / 2;
+}
+
+function checkCollision(x, y, w, h) {
+  let left = Math.floor(x / TILE_SIZE);
+  let right = Math.floor((x + w - 0.01) / TILE_SIZE);
+  let top = Math.floor(y / TILE_SIZE);
+  let bottom = Math.floor((y + h - 0.01) / TILE_SIZE);
+  if (top < 0 || bottom >= WORLD_HEIGHT) return true;
+
+  for (let tx = left; tx <= right; tx++) {
+    for (let ty = top; ty <= bottom; ty++) {
+      let b = getBlock(tx, ty);
+      if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH && b !== PORTAL) return true;
+    }
+  }
+  return false;
+}
+
+function explode(cx, cy, radius) {
+  playSound("boom");
+  spawnParticles(cx, cy, "#FFAA00", 24);
+  let txCenter = Math.floor(cx / TILE_SIZE);
+  let tyCenter = Math.floor(cy / TILE_SIZE);
+  let rTiles = Math.ceil(radius / TILE_SIZE);
+
+  for (let x = txCenter - rTiles; x <= txCenter + rTiles; x++) {
+    for (let y = tyCenter - rTiles; y <= tyCenter + rTiles; y++) {
+      if (y > 0 && y < WORLD_HEIGHT - 1) {
+        let dist = Math.hypot((x * TILE_SIZE + 16) - cx, (y * TILE_SIZE + 16) - cy);
+        if (dist <= radius) {
+          let b = getBlock(x, y);
+          if (b !== BEDROCK && b !== OBSIDIAN) {
+            if (b === CHEST) delete chests[dimension + "_" + x + "_" + y];
+            if (b !== AIR && Math.random() < 0.6) {
+              spawnDrop(x * TILE_SIZE + 16, y * TILE_SIZE + 16, b, 1);
+            }
+            setBlock(x, y, AIR);
+          }
+        }
+      }
+    }
+  }
+
+  let pDist = Math.hypot((player.x + player.w / 2) - cx, (player.y + player.h / 2) - cy);
+  if (gameMode === 0 && pDist < radius * 1.4 && player.invTimer === 0) {
+    player.hp -= Math.max(1, Math.floor((1 - pDist / (radius * 1.4)) * 12));
+    player.invTimer = 45;
+    player.vy = -8.0;
+    if (player.hp <= 0) killAndRespawnPlayer("爆発に巻き込まれてしまった！");
+  }
+
+  for (let i = mobs.length - 1; i >= 0; i--) {
+    let m = mobs[i];
+    if (Math.hypot(m.x - cx, m.y - cy) < radius * 1.5) {
+      m.hp -= 20;
+      if (m.hp <= 0) {
+        handleMobDeath(m);
+        mobs.splice(i, 1);
+      }
+    }
+  }
+}
+
+function handleMobDeath(m) {
+  spawnParticles(m.x + 11, m.y + 20, "#FFFFFF", 12);
+  if (m.type === "pig") {
+    spawnDrop(m.x + 11, m.y + 16, RAW_MEAT, 1 + Math.floor(Math.random() * 2));
+  } else if (m.type === "zombie") {
+    if (Math.random() < 0.4) spawnDrop(m.x + 11, m.y + 16, IRON, 1);
+  } else if (m.type === "creeper") {
+    if (Math.random() < 0.5) spawnDrop(m.x + 11, m.y + 16, COAL, 1 + Math.floor(Math.random() * 2));
+  }
+}
+
+function switchDimension(targetDim) {
+  dimension = targetDim;
+  let tx = Math.floor(player.x / TILE_SIZE);
+  let cx = Math.floor(tx / CHUNK_SIZE);
+  ensureChunk(dimension, cx);
+  for (let y = 5; y < WORLD_HEIGHT - 5; y++) {
+    if (getBlock(tx, y) === AIR && getBlock(tx, y + 1) !== AIR) {
+      player.y = (y - 1) * TILE_SIZE;
+      break;
+    }
+  }
+  mobs = [];
+  arrows = [];
+  miningState.active = false;
+  showChat(dimension === "nether" ? "ネザーへ移動しました！" : "オーバーワールドへ戻りました！");
+}
+
+let portalCooldown = 0;
+
+// 採掘速度計算
+function getMiningSpeed(targetBlock, heldId) {
+  let isStoneType = [STONE, COAL, IRON_ORE, IRON, DIAMOND, EMERALD_ORE, OBSIDIAN, NETHERRACK, FURNACE, BRICK].includes(targetBlock);
+  let isWoodType = [WOOD, PLANKS, CRAFT_TABLE, CHEST].includes(targetBlock);
+
+  if (isStoneType) {
+    if (heldId === WOOD_PICK) return 2.2;
+    if (heldId === STONE_PICK) return 3.6;
+    if (heldId === IRON_PICK) return 5.5;
+    if (heldId === DIA_PICK) return 8.0;
+    return 0.7; // 素手だと非常に遅い
+  }
+  if (isWoodType) {
+    if ([WOOD_SWORD, STONE_SWORD, IRON_SWORD, DIA_SWORD].includes(heldId)) return 1.8;
+    return 1.2;
+  }
+  return 1.5;
+}
+
+// ブロック破壊完了時の処理
+function finishMiningBlock(tx, ty) {
+  let target = getBlock(tx, ty);
+  if (target === AIR || (target === BEDROCK && gameMode === 0)) return;
+
+  let heldId = slots[selectedSlot].id;
+  spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, ITEM_COLORS[target], 10);
+
+  if (gameMode === 0) {
+    let hard = [STONE, COAL, IRON_ORE, IRON, DIAMOND, EMERALD_ORE, OBSIDIAN, NETHERRACK, FURNACE].includes(target);
+    let hasPick = [WOOD_PICK, STONE_PICK, IRON_PICK, DIA_PICK].includes(heldId);
+
+    // 適正ツール判定（条件を満たす場合のみアイテムドロップ）
+    let canHarvest = true;
+    if (hard && !hasPick) canHarvest = false;
+    if ((target === IRON_ORE || target === IRON) && heldId === WOOD_PICK) canHarvest = false;
+    if ((target === DIAMOND || target === EMERALD_ORE) && heldId !== IRON_PICK && heldId !== DIA_PICK) canHarvest = false;
+    if (target === OBSIDIAN && heldId !== DIA_PICK) canHarvest = false;
+
+    if (canHarvest) {
+      let dropId = target === EMERALD_ORE ? EMERALD : target;
+      if (target === LEAVES) {
+        // 葉を壊すと低確率でリンゴドロップ
+        if (Math.random() < 0.18) spawnDrop(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, APPLE, 1);
+      } else {
+        spawnDrop(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, dropId, 1);
+      }
+    }
+
+    // 道具の耐久度を減らす＆少し空腹を消費
+    damageHeldTool(1);
+    player.hungerTick += 25;
+  }
+
+  if (target === CHEST) {
+    let key = dimension + "_" + tx + "_" + ty;
+    if (chests[key]) {
+      for (let item of chests[key]) {
+        if (item.id !== AIR && item.count > 0) {
+          spawnDrop(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, item.id, item.count, item.dur);
+        }
+      }
+      delete chests[key];
+    }
+  }
+
+  setBlock(tx, ty, AIR);
+  playSound("dig");
+}
+
+function update() {
+  worldTime = (worldTime + 1) % DAY_LENGTH;
+  if (player.invTimer > 0) player.invTimer--;
+  if (chatTimer > 0) chatTimer--;
+  if (portalCooldown > 0) portalCooldown--;
+
+  const btnDown = document.getElementById("btnDown");
+  if (btnDown) btnDown.style.display = gameMode === 1 ? "flex" : "none";
+
+  let pChunk = Math.floor(player.x / TILE_SIZE / CHUNK_SIZE);
+  ensureChunk(dimension, pChunk - 1);
+  ensureChunk(dimension, pChunk);
+  ensureChunk(dimension, pChunk + 1);
+
+  let uiOpen = isInventoryOpen || isTradingOpen || isChatOpen;
+
+  // サバイバル空腹＆自然回復システム
+  if (gameMode === 0) {
+    let isMoving = Math.abs(player.vx) > 0.1;
+    player.hungerTick += isMoving ? 1.5 : 0.3;
+    if (player.hungerTick >= 1500) {
+      player.hungerTick = 0;
+      if (player.hunger > 0) player.hunger--;
+    }
+
+    // 満腹度が18以上なら体力自然回復（空腹を少しずつ消費）
+    if (player.hunger >= 18 && player.hp < player.maxHp) {
+      player.regenTick++;
+      if (player.regenTick >= 150) {
+        player.regenTick = 0;
+        player.hp = Math.min(player.maxHp, player.hp + 1);
+        player.hungerTick += 300;
+      }
+    } else if (player.hunger === 0) {
+      // 飢餓ダメージ
+      player.regenTick++;
+      if (player.regenTick >= 180) {
+        player.regenTick = 0;
+        if (player.hp > 1) {
+          player.hp--;
+          playSound("hit");
+        }
+      }
+    } else {
+      player.regenTick = 0;
+    }
+  }
+
+  if (!uiOpen) {
+    // 空腹度6以下ではダッシュ不可（移動速度低下）
+    let baseSpeed = gameMode === 1 ? 6.5 : (player.hunger <= 6 ? 2.8 : 4.2);
+    if (keys["KeyA"] || keys["ArrowLeft"]) player.vx = -baseSpeed;
+    else if (keys["KeyD"] || keys["ArrowRight"]) player.vx = baseSpeed;
+    else player.vx = 0;
+
+    if (gameMode === 1) {
+      player.isFalling = false;
+      if (keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) player.vy = -6.0;
+      else if (keys["ShiftLeft"] || keys["KeyS"] || keys["ArrowDown"]) player.vy = 6.0;
+      else player.vy = 0;
+    } else {
+      if ((keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) && player.onGround) {
+        player.vy = -10.5;
+        player.onGround = false;
+        player.hungerTick += 15;
+      }
+      player.vy = Math.min(13.0, player.vy + 0.55);
+    }
+  } else {
+    player.vx = 0;
+    if (gameMode === 1) player.vy = 0;
+    else player.vy = Math.min(13.0, player.vy + 0.55);
+    miningState.active = false;
+  }
+
+  player.x += player.vx;
+  if (checkCollision(player.x, player.y, player.w, player.h)) player.x -= player.vx;
+
+  if (gameMode === 0 && !player.onGround && player.vy > 0 && !player.isFalling) {
+    player.isFalling = true;
+    player.fallStartY = player.y;
+  }
+
+  player.y += player.vy;
+  if (checkCollision(player.x, player.y, player.w, player.h)) {
+    if (player.vy > 0) {
+      if (gameMode === 0 && player.isFalling) {
+        let fallDist = (player.y - player.fallStartY) / TILE_SIZE;
+        if (fallDist >= 4.0) {
+          player.hp -= Math.floor(fallDist - 3.0);
+          player.invTimer = 30;
+          playSound("hit");
+          if (player.hp <= 0) killAndRespawnPlayer("高い場所から落下してしまった！");
+        }
+        player.isFalling = false;
+      }
+      player.onGround = true;
+      player.y = Math.floor((player.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;
+    } else if (player.vy < 0) {
+      player.y = (Math.floor(player.y / TILE_SIZE) + 1) * TILE_SIZE;
+    }
+    player.vy = 0;
+  } else {
+    player.onGround = false;
+  }
+
+  // 長押し採掘（ブロック破壊進行）の更新
+  if (miningState.active && !uiOpen && mouse.x >= 0 && mouse.y >= 0) {
+    let wx = mouse.x + camX, wy = mouse.y + camY;
+    let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
+
+    if (tx !== miningState.tx || ty !== miningState.ty || !isWithinReach(tx, ty)) {
+      // ターゲットがずれたらリセットして新しいブロックを掘り始める
+      let newTarget = getBlock(tx, ty);
+      if (isWithinReach(tx, ty) && newTarget !== AIR && (newTarget !== BEDROCK || gameMode === 1)) {
+        miningState.tx = tx;
+        miningState.ty = ty;
+        miningState.progress = 0;
+        miningState.max = gameMode === 1 ? 1 : (BLOCK_HARDNESS[newTarget] || 40);
+      } else {
+        miningState.active = false;
+      }
+    } else {
+      let target = getBlock(tx, ty);
+      if (target === AIR || (target === BEDROCK && gameMode === 0)) {
+        miningState.active = false;
+      } else {
+        let speed = gameMode === 1 ? 999 : getMiningSpeed(target, slots[selectedSlot].id);
+        miningState.progress += speed;
+        miningState.soundTick++;
+        if (miningState.soundTick % 14 === 0) {
+          playSound("step");
+          spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, ITEM_COLORS[target], 2);
+        }
+        if (miningState.progress >= miningState.max) {
+          finishMiningBlock(tx, ty);
+          miningState.progress = 0;
+          miningState.tx = -1;
+        }
+      }
+    }
+  } else {
+    miningState.progress = 0;
+  }
+
+  // ドロップアイテムの物理演算と自動回収
+  for (let i = droppedItems.length - 1; i >= 0; i--) {
+    let d = droppedItems[i];
+    if (d.dim !== dimension) continue;
+    d.age++;
+    if (d.pickupDelay > 0) d.pickupDelay--;
+
+    d.vy = Math.min(10, d.vy + 0.45);
+    d.x += d.vx;
+    if (checkCollision(d.x - 6, d.y - 6, 12, 12)) {
+      d.x -= d.vx;
+      d.vx = 0;
+    } else {
+      d.vx *= 0.9;
+    }
+
+    d.y += d.vy;
+    if (checkCollision(d.x - 6, d.y - 6, 12, 12)) {
+      if (d.vy > 0) d.y = Math.floor((d.y + 6) / TILE_SIZE) * TILE_SIZE - 6;
+      d.vy = 0;
+    }
+
+    // プレイヤーに近づいたら吸い寄せて回収
+    let dist = Math.hypot((player.x + player.w / 2) - d.x, (player.y + player.h / 2) - d.y);
+    if (d.pickupDelay === 0 && dist < TILE_SIZE * 1.8) {
+      d.x += ((player.x + player.w / 2) - d.x) * 0.2;
+      d.y += ((player.y + player.h / 2) - d.y) * 0.2;
+      if (dist < 22) {
+        if (giveItem(d.id, d.count, d.dur)) {
+          playSound("place");
+          droppedItems.splice(i, 1);
+          continue;
+        }
+      }
+    }
+    if (d.age > 18000) droppedItems.splice(i, 1);
+  }
+
+  // パーティクル更新
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i];
+    p.vy += 0.25;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  // ネザーゲート移動
+  let ptx = Math.floor((player.x + player.w / 2) / TILE_SIZE);
+  let pty = Math.floor((player.y + player.h / 2) / TILE_SIZE);
+  if (getBlock(ptx, pty) === PORTAL && portalCooldown === 0) {
+    portalCooldown = 120;
+    switchDimension(dimension === "overworld" ? "nether" : "overworld");
+  }
+
+  // TNT更新
+  for (let i = tnts.length - 1; i >= 0; i--) {
+    let t = tnts[i];
+    t.fuse--;
+    if (t.fuse <= 0) {
+      tnts.splice(i, 1);
+      explode(t.x + 16, t.y + 16, TILE_SIZE * 3.5);
+    }
+  }
+
+  // 矢の更新
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    let a = arrows[i];
+    a.vy += 0.25;
+    a.x += a.vx;
+    a.y += a.vy;
+
+    let hitMob = false;
+    for (let j = mobs.length - 1; j >= 0; j--) {
+      let m = mobs[j];
+      if (a.x >= m.x && a.x <= m.x + player.w && a.y >= m.y && a.y <= m.y + player.h) {
+        m.hp -= 7;
+        m.hitFlash = 10;
+        playSound("hit");
+        if (m.hp <= 0) {
+          handleMobDeath(m);
+          mobs.splice(j, 1);
+        }
+        hitMob = true;
+        break;
+      }
+    }
+    let b = getBlock(Math.floor(a.x / TILE_SIZE), Math.floor(a.y / TILE_SIZE));
+    if (hitMob || (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH && b !== PORTAL)) {
+      arrows.splice(i, 1);
+    }
+  }
+
+  // 敵モブ出現（夜間・ネザー）
+  if (isNight() && mobs.filter(m => m.type !== "pig").length < 4 && Math.random() < 1 / 380) {
+    let offset = (Math.random() < 0.5 ? 1 : -1) * (14 + Math.floor(Math.random() * 8));
+    let spawnX = Math.floor(player.x / TILE_SIZE) + offset;
+    for (let y = 5; y < WORLD_HEIGHT - 2; y++) {
+      let b = getBlock(spawnX, y);
+      if (b !== AIR && b !== WOOD && b !== LEAVES && b !== TORCH) {
+        let type = Math.random() < 0.4 ? "creeper" : "zombie";
+        mobs.push({ type: type, x: spawnX * TILE_SIZE, y: y * TILE_SIZE - player.h, vx: 0, vy: 0, hp: 12, hitFlash: 0, onGround: false, fuse: 0 });
+        break;
+      }
+    }
+  }
+
+  updateMobs();
+  if (dimension === "overworld") updateVillagers();
+
+  camX = player.x + player.w / 2 - WIDTH / 2;
+  camY = Math.max(0, Math.min(WORLD_HEIGHT * TILE_SIZE - HEIGHT, player.y + player.h / 2 - HEIGHT / 2));
+}
+
+function updateVillagers() {
+  for (let v of villagers) {
+    v.timer++;
+    if (v.timer % 120 === 0) {
+      let r = Math.random();
+      v.dir = r < 0.35 ? -1 : (r < 0.7 ? 1 : 0);
+    }
+    v.vx = v.dir * 0.9;
+    v.vy = Math.min(12.0, v.vy + 0.55);
+
+    v.x += v.vx;
+    if (checkCollision(v.x, v.y, player.w, player.h) || v.x < 32 * TILE_SIZE || v.x > 63 * TILE_SIZE) {
+      v.x -= v.vx;
+      v.dir *= -1;
+    }
+    v.y += v.vy;
+    if (checkCollision(v.x, v.y, player.w, player.h)) {
+      if (v.vy > 0) v.y = Math.floor((v.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;
+      v.vy = 0;
+    }
+  }
+}
+
+function updateMobs() {
+  for (let i = mobs.length - 1; i >= 0; i--) {
+    let m = mobs[i];
+    if (m.hitFlash > 0) m.hitFlash--;
+
+    if (m.type === "pig") {
+      // 友好モブ（ブタ）の移動AI
+      m.aiTimer = (m.aiTimer || 0) + 1;
+      if (m.aiTimer % 100 === 0) {
+        let r = Math.random();
+        m.dir = r < 0.35 ? -1 : (r < 0.7 ? 1 : 0);
+      }
+      m.vx = m.dir * (m.hitFlash > 0 ? 2.4 : 0.8);
+      m.vy = Math.min(12.0, m.vy + 0.55);
+      m.x += m.vx;
+      if (checkCollision(m.x, m.y, 26, 22)) {
+        m.x -= m.vx;
+        if (m.onGround) {
+          m.vy = -8.5;
+          m.onGround = false;
+        }
+      }
+      m.y += m.vy;
+      if (checkCollision(m.x, m.y, 26, 22)) {
+        if (m.vy > 0) {
+          m.onGround = true;
+          m.y = Math.floor((m.y + 22) / TILE_SIZE) * TILE_SIZE - 22;
+        }
+        m.vy = 0;
+      } else {
+        m.onGround = false;
+      }
+      continue;
+    }
+
+    // ゾンビの日光ダメージ
+    if (dimension === "overworld" && !isNight() && m.type === "zombie" && Math.random() < 1 / 30) {
+      m.hp -= 3;
+      m.hitFlash = 10;
+    }
+    if (m.hp <= 0) {
+      handleMobDeath(m);
+      mobs.splice(i, 1);
+      continue;
+    }
+
+    let dx = player.x - m.x;
+    let dist = Math.hypot(dx, player.y - m.y);
+
+    if (m.type === "creeper" && gameMode === 0 && dist < TILE_SIZE * 2.5) {
+      m.fuse++;
+      m.vx = 0;
+      if (m.fuse >= 75) {
+        mobs.splice(i, 1);
+        explode(m.x + player.w / 2, m.y + player.h / 2, TILE_SIZE * 3.0);
+        continue;
+      }
+    } else {
+      if (m.fuse > 0) m.fuse--;
+      m.vx = dist < 380 ? (dx > 0 ? 1.15 : -1.15) : 0;
+    }
+
+    m.vy = Math.min(12.0, m.vy + 0.55);
+    m.x += m.vx;
+    if (checkCollision(m.x, m.y, player.w, player.h)) {
+      m.x -= m.vx;
+      if (m.onGround) {
+        m.vy = -9.5;
+        m.onGround = false;
+      }
+    }
+
+    m.y += m.vy;
+    if (checkCollision(m.x, m.y, player.w, player.h)) {
+      if (m.vy > 0) {
+        m.onGround = true;
+        m.y = Math.floor((m.y + player.h) / TILE_SIZE) * TILE_SIZE - player.h;
+      } else if (m.vy < 0) {
+        m.y = (Math.floor(m.y / TILE_SIZE) + 1) * TILE_SIZE;
+      }
+      m.vy = 0;
+    } else {
+      m.onGround = false;
+    }
+
+    if (m.type === "zombie" && gameMode === 0 && player.x < m.x + player.w && player.x + player.w > m.x &&
+        player.y < m.y + player.h && player.y + player.h > m.y && player.invTimer === 0) {
+      player.hp -= 2;
+      player.invTimer = 60;
+      player.vy = -4.0;
+      playSound("hit");
+      if (player.hp <= 0) killAndRespawnPlayer("ゾンビにやられてしまった！");
+    }
+  }
+}
+
+function getHotbarLayout() {
+  let slotSize = Math.min(48, Math.floor((WIDTH - 24) / 9));
+  let startX = (WIDTH - slotSize * 9) / 2;
+  let startY = HEIGHT - slotSize - (WIDTH < 768 ? 88 : 15);
+  return { slotSize, startX, startY };
+}
+
+function getInventoryLayout() {
+  let boxW = Math.min(860, WIDTH - 20);
+  let boxH = Math.min(560, HEIGHT - 20);
+  let bx = (WIDTH - boxW) / 2;
+  let by = (HEIGHT - boxH) / 2;
+  let scale = Math.min(boxW / 860, boxH / 560);
+  return { boxW, boxH, bx, by, scale };
+}
+
+function getTradingLayout() {
+  let boxW = Math.min(680, WIDTH - 20);
+  let boxH = Math.min(440, HEIGHT - 20);
+  let bx = (WIDTH - boxW) / 2;
+  let by = (HEIGHT - boxH) / 2;
+  let scale = Math.min(boxW / 680, boxH / 440);
+  return { boxW, boxH, bx, by, scale };
+}
+
+function draw() {
+  let grad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+  if (dimension === "nether") {
+    grad.addColorStop(0, "#2A0505");
+    grad.addColorStop(1, "#551010");
+  } else if (isNight()) {
+    grad.addColorStop(0, "#040712");
+    grad.addColorStop(1, "#101830");
+  } else {
+    grad.addColorStop(0, "#4FA4F4");
+    grad.addColorStop(1, "#B8E2FC");
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  if (dimension === "overworld") {
+    if (isNight()) {
+      ctx.fillStyle = "#FFFFFF";
+      for (let i = 0; i < 40; i++) {
+        ctx.fillRect((i * 197) % WIDTH, (i * 89) % (HEIGHT / 2), 2, 2);
+      }
+    } else {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+      for (let i = 0; i < 6; i++) {
+        let cx = ((i * 280 + worldTime * 0.2) % (WIDTH + 200)) - 100;
+        let cy = 60 + (i % 3) * 45;
+        ctx.fillRect(cx, cy, 110, 24);
+        ctx.fillRect(cx + 20, cy - 12, 70, 16);
+      }
+    }
+    let angle = (worldTime / DAY_LENGTH) * Math.PI * 2;
+    let sunX = WIDTH / 2 + Math.cos(angle - Math.PI / 2) * (WIDTH * 0.4);
+    let sunY = HEIGHT / 2 + Math.sin(angle - Math.PI / 2) * (HEIGHT * 0.4);
+    ctx.fillStyle = isNight() ? "#F0F0D8" : "#FFE600";
+    ctx.fillRect(sunX - 22, sunY - 22, 44, 44);
+  }
+
+  let startCol = Math.floor(camX / TILE_SIZE);
+  let endCol = Math.floor((camX + WIDTH) / TILE_SIZE) + 1;
+  let startRow = Math.max(0, Math.floor(camY / TILE_SIZE));
+  let endRow = Math.min(WORLD_HEIGHT - 1, Math.floor((camY + HEIGHT) / TILE_SIZE) + 1);
+
+  let lightSources = [];
+
+  for (let x = startCol; x <= endCol; x++) {
+    for (let y = startRow; y <= endRow; y++) {
+      let block = getBlock(x, y);
+      if (block === AIR) continue;
+      let dx = Math.floor(x * TILE_SIZE - camX);
+      let dy = Math.floor(y * TILE_SIZE - camY);
+
+      if (block === TORCH || block === GLOWSTONE || block === PORTAL) {
+        lightSources.push({ x: dx + 16, y: dy + 16, r: block === GLOWSTONE ? 190 : 150 });
+      }
+
+      if (block === TORCH) {
+        ctx.fillStyle = "#7A491E";
+        ctx.fillRect(dx + 14, dy + 12, 4, 20);
+        ctx.fillStyle = "#FFAE00";
+        ctx.fillRect(dx + 12, dy + 6, 8, 8);
+        ctx.fillStyle = "#FFFF88";
+        ctx.fillRect(dx + 14, dy + 8, 4, 4);
+        continue;
+      }
+
+      if (block === GRASS || block === SNOW) {
+        ctx.fillStyle = "#866043";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = block === GRASS ? "#56B000" : "#F0F8FF";
+        ctx.fillRect(dx, dy, TILE_SIZE, 9);
+        ctx.fillRect(dx + 4, dy + 9, 6, 4);
+        ctx.fillRect(dx + 18, dy + 9, 8, 5);
+      } else if (block === WOOD) {
+        ctx.fillStyle = "#665132";
+        ctx.fillRect(dx + 3, dy, TILE_SIZE - 6, TILE_SIZE);
+        ctx.fillStyle = "#4A3A22";
+        ctx.fillRect(dx + 8, dy, 3, TILE_SIZE);
+        ctx.fillRect(dx + 19, dy, 3, TILE_SIZE);
+      } else if (block === LEAVES) {
+        ctx.fillStyle = "#2E8B57";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = "#1E6B3F";
+        ctx.fillRect(dx + 4, dy + 4, 8, 8);
+        ctx.fillRect(dx + 18, dy + 16, 8, 8);
+      } else if (block === COAL || block === IRON_ORE || block === IRON || block === DIAMOND || block === EMERALD_ORE) {
+        ctx.fillStyle = "#7D7D7D";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = ITEM_COLORS[block];
+        ctx.fillRect(dx + 5, dy + 6, 7, 7);
+        ctx.fillRect(dx + 18, dy + 8, 6, 6);
+        ctx.fillRect(dx + 11, dy + 19, 8, 7);
+      } else if (block === FURNACE) {
+        ctx.fillStyle = "#666666";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = "#222222";
+        ctx.fillRect(dx + 6, dy + 6, 20, 8);
+        ctx.fillRect(dx + 8, dy + 18, 16, 12);
+        ctx.fillStyle = "#FF6600";
+        ctx.fillRect(dx + 10, dy + 22, 12, 6);
+      } else if (block === CHEST) {
+        ctx.fillStyle = "#B57836";
+        ctx.fillRect(dx + 2, dy + 4, TILE_SIZE - 4, TILE_SIZE - 4);
+        ctx.strokeStyle = "#4A2E10";
+        ctx.strokeRect(dx + 2, dy + 4, TILE_SIZE - 4, TILE_SIZE - 4);
+        ctx.fillStyle = "#DDDDDD";
+        ctx.fillRect(dx + 14, dy + 12, 4, 6);
+      } else if (block === TNT) {
+        ctx.fillStyle = "#D82828";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(dx, dy + 10, TILE_SIZE, 12);
+        ctx.fillStyle = "#111111";
+        ctx.font = "bold 10px sans-serif";
+        ctx.fillText("TNT", dx + 6, dy + 20);
+      } else if (block === PORTAL) {
+        ctx.fillStyle = "rgba(150, 30, 255, 0.7)";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+      } else if (block === GLASS) {
+        ctx.fillStyle = "rgba(190, 235, 250, 0.35)";
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.strokeRect(dx + 1, dy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+      } else {
+        ctx.fillStyle = ITEM_COLORS[block];
+        ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+      }
+
+      if (block !== WOOD && block !== GLASS && block !== PORTAL) {
+        ctx.strokeStyle = "rgba(0,0,0,0.18)";
+        ctx.strokeRect(dx, dy, TILE_SIZE, TILE_SIZE);
+      }
+    }
+  }
+
+  // 採掘中のヒビ割れエフェクト描画
+  if (miningState.active && miningState.progress > 0 && miningState.tx >= 0) {
+    let ratio = Math.min(1, miningState.progress / miningState.max);
+    let bx = Math.floor(miningState.tx * TILE_SIZE - camX);
+    let by = Math.floor(miningState.ty * TILE_SIZE - camY);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.75)";
+    ctx.lineWidth = 2;
+    let steps = Math.ceil(ratio * 5);
+    ctx.beginPath();
+    if (steps >= 1) { ctx.moveTo(bx + 16, by + 16); ctx.lineTo(bx + 6, by + 8); }
+    if (steps >= 2) { ctx.moveTo(bx + 16, by + 16); ctx.lineTo(bx + 26, by + 10); }
+    if (steps >= 3) { ctx.moveTo(bx + 16, by + 16); ctx.lineTo(bx + 8, by + 26); }
+    if (steps >= 4) { ctx.moveTo(bx + 16, by + 16); ctx.lineTo(bx + 25, by + 25); }
+    if (steps >= 5) { ctx.strokeRect(bx + 3, by + 3, TILE_SIZE - 6, TILE_SIZE - 6); }
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+
+  // 地面ドロップアイテム描画（上下にふわふわ浮遊）
+  for (let d of droppedItems) {
+    if (d.dim !== dimension) continue;
+    let bob = Math.sin(d.age * 0.1) * 3;
+    let dx = Math.floor(d.x - camX - 8);
+    let dy = Math.floor(d.y - camY - 8 + bob);
+    drawItemIcon(d.id, dx, dy, 16);
+  }
+
+  // パーティクル描画
+  for (let p of particles) {
+    ctx.fillStyle = p.color;
+    ctx.fillRect(Math.floor(p.x - camX), Math.floor(p.y - camY), p.size, p.size);
+  }
+
+  for (let t of tnts) {
+    let tx = Math.floor(t.x - camX), ty = Math.floor(t.y - camY);
+    ctx.fillStyle = (Math.floor(t.fuse / 5) % 2 === 0) ? "#FFFFFF" : "#D82828";
+    ctx.fillRect(tx, ty, TILE_SIZE, TILE_SIZE);
+  }
+  ctx.fillStyle = "#E0C090";
+  for (let a of arrows) {
+    ctx.fillRect(a.x - camX - 4, a.y - camY - 2, 10, 4);
+  }
+
+  if (dimension === "overworld") {
+    for (let v of villagers) {
+      let vx = Math.floor(v.x - camX), vy = Math.floor(v.y - camY);
+      ctx.fillStyle = "#5C3A21";
+      ctx.fillRect(vx + 2, vy + 14, player.w - 4, 32);
+      ctx.fillStyle = "#D49A6A";
+      ctx.fillRect(vx + 3, vy, player.w - 6, 14);
+      ctx.fillStyle = "#10A830";
+      ctx.fillRect(vx + 5, vy + 5, 3, 3);
+      ctx.fillRect(vx + 14, vy + 5, 3, 3);
+      ctx.fillStyle = "#B87A4A";
+      ctx.fillRect(vx + 9, vy + 7, 4, 7);
+    }
+  }
+
+  for (let m of mobs) {
+    let mx = Math.floor(m.x - camX), my = Math.floor(m.y - camY);
+    if (m.type === "pig") {
+      ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#F4A4B4";
+      ctx.fillRect(mx + 2, my + 6, 22, 11);
+      ctx.fillRect(mx + (m.dir >= 0 ? 18 : 0), my + 2, 10, 10);
+      ctx.fillStyle = "#D87A8A";
+      ctx.fillRect(mx + (m.dir >= 0 ? 25 : -1), my + 6, 4, 4);
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(mx + (m.dir >= 0 ? 22 : 3), my + 4, 2, 2);
+      ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#E08E9E";
+      ctx.fillRect(mx + 4, my + 17, 4, 5);
+      ctx.fillRect(mx + 18, my + 17, 4, 5);
+    } else if (m.type === "creeper") {
+      let flash = m.fuse > 0 && Math.floor(m.fuse / 4) % 2 === 0;
+      ctx.fillStyle = flash ? "#FFFFFF" : (m.hitFlash > 0 ? "#FF2222" : "#28B428");
+      ctx.fillRect(mx + 3, my, player.w - 6, 14);
+      ctx.fillRect(mx + 4, my + 14, player.w - 8, 22);
+      ctx.fillRect(mx + 2, my + 36, player.w - 4, 10);
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(mx + 5, my + 4, 3, 3);
+      ctx.fillRect(mx + 14, my + 4, 3, 3);
+      ctx.fillRect(mx + 8, my + 8, 6, 4);
+    } else {
+      ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#4A9E4A";
+      ctx.fillRect(mx + 3, my, player.w - 6, 14);
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(mx + 5, my + 5, 3, 3);
+      ctx.fillRect(mx + 14, my + 5, 3, 3);
+      ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#008B8B";
+      ctx.fillRect(mx + 2, my + 14, player.w - 4, 18);
+      ctx.fillStyle = m.hitFlash > 0 ? "#FF2222" : "#3B328C";
+      ctx.fillRect(mx + 3, my + 32, player.w - 6, 14);
+    }
+  }
+
+  if (player.invTimer % 6 < 3) {
+    let px = Math.floor(player.x - camX), py = Math.floor(player.y - camY);
+    ctx.fillStyle = "#E0AC80";
+    ctx.fillRect(px + 3, py, player.w - 6, 14);
+    ctx.fillStyle = "#4A2E16";
+    ctx.fillRect(px + 3, py, player.w - 6, 4);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(px + 5, py + 6, 4, 3);
+    ctx.fillRect(px + 13, py + 6, 4, 3);
+    ctx.fillStyle = "#3B28CC";
+    ctx.fillRect(px + 7, py + 6, 2, 3);
+    ctx.fillRect(px + 13, py + 6, 2, 3);
+    ctx.fillStyle = "#00AAAA";
+    ctx.fillRect(px + 2, py + 14, player.w - 4, 18);
+    ctx.fillStyle = "#3232B4";
+    ctx.fillRect(px + 3, py + 32, player.w - 6, 14);
+  }
+
+  // 暗闇＆松明ライティング
+  let playerDepth = Math.floor(player.y / TILE_SIZE);
+  let darkAlpha = 0;
+  if (gameMode === 0) {
+    if (playerDepth > 48) darkAlpha = Math.min(0.88, (playerDepth - 48) * 0.05);
+    else if (isNight() && dimension === "overworld") darkAlpha = 0.78;
+  }
+  if (darkAlpha > 0) {
+    if (slots[selectedSlot].id === TORCH) {
+      lightSources.push({ x: player.x - camX + 11, y: player.y - camY + 20, r: 160 });
+    } else {
+      lightSources.push({ x: player.x - camX + 11, y: player.y - camY + 20, r: 65 });
+    }
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 0, 10, " + darkAlpha + ")";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.globalCompositeOperation = "destination-out";
+    for (let ls of lightSources) {
+      let rg = ctx.createRadialGradient(ls.x, ls.y, 10, ls.x, ls.y, ls.r);
+      rg.addColorStop(0, "rgba(0,0,0,1)");
+      rg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(ls.x, ls.y, ls.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ターゲット枠
+  if (!isInventoryOpen && !isTradingOpen && !isChatOpen && mouse.x >= 0 && mouse.y >= 0) {
+    let wx = mouse.x + camX, wy = mouse.y + camY;
+    let onVillager = false;
+    if (dimension === "overworld") {
+      for (let v of villagers) {
+        if (wx >= v.x - 5 && wx <= v.x + player.w + 5 && wy >= v.y - 5 && wy <= v.y + player.h + 5) {
+          onVillager = true;
+          ctx.strokeStyle = "#10FF40";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(v.x - camX - 2, v.y - camY - 2, player.w + 4, player.h + 4);
+          ctx.lineWidth = 1;
+        }
+      }
+    }
+    if (!onVillager) {
+      let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
+      if (isWithinReach(tx, ty)) {
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tx * TILE_SIZE - camX, ty * TILE_SIZE - camY, TILE_SIZE, TILE_SIZE);
+        ctx.lineWidth = 1;
+      }
+    }
+  }
+
+  drawHUD();
+  if (isInventoryOpen) drawInventoryMenu();
+  if (isTradingOpen) drawTradingMenu();
+}
+
+function drawItemIcon(id, x, y, size) {
+  ctx.fillStyle = ITEM_COLORS[id];
+  if (id === WOOD_PICK || id === STONE_PICK || id === IRON_PICK || id === DIA_PICK) {
+    ctx.fillRect(x + size * 0.2, y + size * 0.1, size * 0.6, size * 0.18);
+    ctx.fillRect(x + size * 0.12, y + size * 0.22, size * 0.16, size * 0.15);
+    ctx.fillRect(x + size * 0.72, y + size * 0.22, size * 0.16, size * 0.15);
+    ctx.fillStyle = "#6E461E";
+    ctx.fillRect(x + size * 0.43, y + size * 0.28, size * 0.14, size * 0.62);
+  } else if (id === WOOD_SWORD || id === STONE_SWORD || id === IRON_SWORD || id === DIA_SWORD) {
+    ctx.fillRect(x + size * 0.42, y + size * 0.08, size * 0.16, size * 0.58);
+    ctx.fillStyle = "#6E461E";
+    ctx.fillRect(x + size * 0.24, y + size * 0.66, size * 0.52, size * 0.1);
+    ctx.fillRect(x + size * 0.43, y + size * 0.76, size * 0.14, size * 0.18);
+  } else if (id === BOW) {
+    ctx.strokeStyle = "#966432";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x + size * 0.35, y + size * 0.5, size * 0.35, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + size * 0.35, y + size * 0.15);
+    ctx.lineTo(x + size * 0.35, y + size * 0.85);
+    ctx.stroke();
+  } else if (id === ARROW) {
+    ctx.fillStyle = "#8B5A2B";
+    ctx.fillRect(x + size * 0.45, y + size * 0.2, size * 0.1, size * 0.65);
+    ctx.fillStyle = "#CCCCCC";
+    ctx.fillRect(x + size * 0.38, y + size * 0.1, size * 0.24, size * 0.15);
+  } else if (id === STICK) {
+    ctx.fillRect(x + size * 0.43, y + size * 0.12, size * 0.14, size * 0.76);
+  } else if (id === TORCH) {
+    ctx.fillStyle = "#6E461E";
+    ctx.fillRect(x + size * 0.43, y + size * 0.35, size * 0.14, size * 0.55);
+    ctx.fillStyle = "#FFD700";
+    ctx.fillRect(x + size * 0.34, y + size * 0.14, size * 0.32, size * 0.25);
+  } else if (id === EMERALD) {
+    ctx.fillStyle = "#10C840";
+    ctx.beginPath();
+    ctx.moveTo(x + size * 0.5, y + size * 0.1);
+    ctx.lineTo(x + size * 0.82, y + size * 0.5);
+    ctx.lineTo(x + size * 0.5, y + size * 0.9);
+    ctx.lineTo(x + size * 0.18, y + size * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === APPLE) {
+    ctx.fillStyle = "#E62E2E";
+    ctx.beginPath();
+    ctx.arc(x + size * 0.5, y + size * 0.55, size * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#56B000";
+    ctx.fillRect(x + size * 0.48, y + size * 0.15, size * 0.18, size * 0.14);
+  } else if (id === RAW_MEAT || id === COOKED_MEAT) {
+    ctx.fillStyle = ITEM_COLORS[id];
+    ctx.fillRect(x + size * 0.18, y + size * 0.28, size * 0.64, size * 0.44);
+    ctx.fillStyle = "#F5F5DC";
+    ctx.fillRect(x + size * 0.26, y + size * 0.42, size * 0.18, size * 0.16);
+  } else {
+    ctx.fillRect(x + size * 0.15, y + size * 0.15, size * 0.7, size * 0.7);
+    ctx.strokeStyle = "rgba(0,0,0,0.3)";
+    ctx.strokeRect(x + size * 0.15, y + size * 0.15, size * 0.7, size * 0.7);
+  }
+}
+
+function drawDurabilityBar(item, x, y, width) {
+  if (!item || !TOOL_MAX_DURABILITY[item.id] || item.dur <= 0) return;
+  let maxD = TOOL_MAX_DURABILITY[item.id];
+  if (item.dur >= maxD) return;
+  let ratio = Math.max(0, item.dur / maxD);
+  ctx.fillStyle = "#111111";
+  ctx.fillRect(x, y, width, 4);
+  ctx.fillStyle = ratio > 0.5 ? "#33EE33" : (ratio > 0.2 ? "#EEEE33" : "#EE3333");
+  ctx.fillRect(x, y, Math.floor(width * ratio), 3);
+}
+
+function drawHUD() {
+  const { slotSize, startX, startY } = getHotbarLayout();
+
+  for (let i = 0; i < 9; i++) {
+    let x = startX + i * slotSize;
+    let item = slots[i];
+    ctx.fillStyle = "rgba(25,25,25,0.85)";
+    ctx.fillRect(x, startY, slotSize, slotSize);
+
+    ctx.strokeStyle = i === selectedSlot ? "#FFFF00" : "#777777";
+    ctx.lineWidth = i === selectedSlot ? 3 : 1.5;
+    ctx.strokeRect(x, startY, slotSize, slotSize);
+    ctx.lineWidth = 1;
+
+    if (item.id !== AIR && item.count > 0) {
+      drawItemIcon(item.id, x + 5, startY + 4, slotSize - 10);
+      drawDurabilityBar(item, x + 4, startY + slotSize - 6, slotSize - 8);
+      if (item.count > 1) {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "bold 11px sans-serif";
+        ctx.fillText(item.count, x + 4, startY + slotSize - 5);
+      }
+    }
+  }
+
+  // サバイバル時：左上に体力(ハート)、右上に満腹度(お肉ゲージ)を表示
+  if (gameMode === 0) {
+    let barW = slotSize * 9;
+    let iconSize = Math.min(15, Math.floor((barW * 0.42) / 10));
+    let hy = startY - iconSize - 7;
+
+    // 体力ゲージ（左側）
+    for (let i = 0; i < player.maxHp / 2; i++) {
+      let hx = startX + i * (iconSize + 2);
+      ctx.fillStyle = "#333";
+      ctx.fillRect(hx, hy, iconSize, iconSize);
+      if (player.hp >= (i + 1) * 2) {
+        ctx.fillStyle = "#E61919";
+        ctx.fillRect(hx + 1, hy + 1, iconSize - 2, iconSize - 2);
+      } else if (player.hp === i * 2 + 1) {
+        ctx.fillStyle = "#E61919";
+        ctx.fillRect(hx + 1, hy + 1, (iconSize - 2) / 2, iconSize - 2);
+      }
+    }
+
+    // 満腹度ゲージ（右側）
+    for (let i = 0; i < player.maxHunger / 2; i++) {
+      let fx = startX + barW - (i + 1) * (iconSize + 2);
+      ctx.fillStyle = "#333";
+      ctx.fillRect(fx, hy, iconSize, iconSize);
+      if (player.hunger >= (i + 1) * 2) {
+        ctx.fillStyle = "#D27D2D";
+        ctx.fillRect(fx + 1, hy + 1, iconSize - 2, iconSize - 2);
+      } else if (player.hunger === i * 2 + 1) {
+        ctx.fillStyle = "#D27D2D";
+        ctx.fillRect(fx + 1 + (iconSize - 2) / 2, hy + 1, (iconSize - 2) / 2, iconSize - 2);
+      }
+    }
+  }
+
+  let cur = slots[selectedSlot];
+  let nameText = cur.id === AIR ? "素手" : ITEM_NAMES[cur.id] + (cur.count > 1 ? " (" + cur.count + "個)" : "");
+  ctx.fillStyle = (isNight() || dimension === "nether") ? "#FFFFFF" : "#111111";
+  ctx.font = WIDTH < 600 ? "bold 12px sans-serif" : "bold 15px sans-serif";
+  let modeStr = gameMode === 1 ? "クリエイティブ" : "サバイバル";
+  let dimStr = dimension === "nether" ? "ネザー" : (isNight() ? "夜" : "昼");
+  ctx.fillText(modeStr + " | " + dimStr + " | 装備: " + nameText, 12, 26);
+
+  if (WIDTH >= 900) {
+    ctx.font = "12px sans-serif";
+    ctx.fillText("左長押し:採掘 右クリック:設置・食事・かまど・作業台・チェスト・村人・TNT・弓 /:コマンド", 12, 46);
+  }
+
+  if (chatTimer > 0) {
+    let msgW = Math.min(660, WIDTH - 24);
+    ctx.fillStyle = "rgba(0,0,0,0.8)";
+    ctx.fillRect(12, startY - 68, msgW, 30);
+    ctx.fillStyle = "#FFFF55";
+    ctx.font = "14px sans-serif";
+    ctx.fillText(chatMessage, 20, startY - 48);
+  }
+}
+
+function drawSlotBox(x, y, size, item) {
+  ctx.fillStyle = "#8B8B8B";
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = "#373737";
+  ctx.strokeRect(x, y, size, size);
+  if (item && item.id !== AIR && item.count > 0) {
+    drawItemIcon(item.id, x + 4, y + 4, size - 8);
+    drawDurabilityBar(item, x + 3, y + size - 5, size - 6);
+    if (item.count > 1) {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(item.count, x + 4, y + size - 4);
+    }
+  }
+}
+
+function drawInventoryMenu() {
+  const { bx, by, scale } = getInventoryLayout();
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = "#C6C6C6";
+  ctx.fillRect(0, 0, 860, 560);
+  ctx.strokeStyle = "#373737";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(0, 0, 860, 560);
+  ctx.lineWidth = 1;
+
+  // 閉じるボタン
+  ctx.fillStyle = "#D82828";
+  ctx.fillRect(815, 10, 34, 30);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("×", 826, 31);
+
+  ctx.fillStyle = "#222222";
+  ctx.font = "bold 16px sans-serif";
+
+  if (activeChestKey) {
+    ctx.fillText("チェスト収納 (クリックでアイテム移動)", 20, 32);
+    let chestSlots = chests[activeChestKey];
+    for (let i = 0; i < 18; i++) {
+      let sx = 20 + (i % 9) * 52;
+      let sy = 50 + Math.floor(i / 9) * 52;
+      drawSlotBox(sx, sy, 46, chestSlots[i]);
+    }
+  } else {
+    let nearTable = isNearBlock(CRAFT_TABLE);
+    let nearFurnace = isNearBlock(FURNACE);
+    let statusTxt = "クラフト・精錬（設備: " + (nearTable ? "作業台〇 " : "作業台× ") + (nearFurnace ? "かまど〇" : "かまど×") + "）";
+    ctx.fillText(statusTxt, 20, 32);
+
+    for (let i = 0; i < RECIPES.length; i++) {
+      let r = RECIPES[i];
+      let outId = r[0], outCnt = r[1], reqType = r[2], in1 = r[3], cnt1 = r[4], in2 = r[5], cnt2 = r[6];
+      let col = i % 3, row = Math.floor(i / 3);
+      let rx = 20 + col * 275, ry = 44 + row * 41;
+
+      let hasStation = reqType === "none" || (reqType === "table" && nearTable) || (reqType === "furnace" && nearFurnace);
+      let canCraft = hasStation && countItem(in1) >= cnt1 && (in2 === 0 || countItem(in2) >= cnt2);
+
+      ctx.fillStyle = canCraft ? "#7A7A7A" : "#505050";
+      ctx.fillRect(rx, ry, 266, 36);
+      ctx.strokeStyle = "#373737";
+      ctx.strokeRect(rx, ry, 266, 36);
+
+      drawItemIcon(outId, rx + 4, ry + 6, 24);
+      ctx.fillStyle = canCraft ? "#FFFFFF" : "#AAAAAA";
+      ctx.font = "bold 11px sans-serif";
+      let stationTag = reqType === "furnace" ? "[かまど]" : (reqType === "table" ? "[作業台]" : "");
+      ctx.fillText(ITEM_NAMES[outId] + " x" + outCnt + " " + stationTag, rx + 32, ry + 15);
+      ctx.font = "10px sans-serif";
+      let reqText = ITEM_NAMES[in1] + "x" + cnt1 + (in2 > 0 ? " + " + ITEM_NAMES[in2] + "x" + cnt2 : "");
+      ctx.fillText(reqText, rx + 32, ry + 30);
+    }
+  }
+
+  ctx.fillStyle = "#222222";
+  ctx.font = "bold 14px sans-serif";
+  ctx.fillText("インベントリ（タップ/左クリックで移動・交換）", 20, 345);
+
+  for (let i = 9; i < 36; i++) {
+    let idx = i - 9;
+    let sx = 20 + (idx % 9) * 52;
+    let sy = 360 + Math.floor(idx / 9) * 50;
+    drawSlotBox(sx, sy, 46, slots[i]);
+  }
+  for (let i = 0; i < 9; i++) {
+    let sx = 20 + i * 52;
+    let sy = 505;
+    drawSlotBox(sx, sy, 46, slots[i]);
+  }
+  ctx.restore();
+
+  if (cursorItem.id !== AIR && cursorItem.count > 0) {
+    drawItemIcon(cursorItem.id, mouse.x - 16, mouse.y - 16, 32);
+    if (cursorItem.count > 1) {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 12px sans-serif";
+      ctx.fillText(cursorItem.count, mouse.x + 8, mouse.y + 14);
+    }
+  }
+}
+
+function drawTradingMenu() {
+  const { bx, by, scale } = getTradingLayout();
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = "#C6C6C6";
+  ctx.fillRect(0, 0, 680, 440);
+  ctx.strokeStyle = "#373737";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(0, 0, 680, 440);
+  ctx.lineWidth = 1;
+
+  ctx.fillStyle = "#D82828";
+  ctx.fillRect(635, 10, 34, 30);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("×", 646, 31);
+
+  ctx.fillStyle = "#222222";
+  ctx.font = "bold 18px sans-serif";
+  ctx.fillText("村人との交易 (タップで交換)", 20, 35);
+  ctx.font = "13px sans-serif";
+  ctx.fillText("所持エメラルド: " + (gameMode === 1 ? "∞" : countItem(EMERALD) + "個"), 20, 58);
+
+  for (let i = 0; i < TRADES.length; i++) {
+    let t = TRADES[i];
+    let giveId = t[0], giveCnt = t[1], getId = t[2], getCnt = t[3];
+    let col = i % 2, row = Math.floor(i / 2);
+    let tx = 20 + col * 325, ty = 75 + row * 68;
+    let canTrade = countItem(giveId) >= giveCnt || gameMode === 1;
+
+    ctx.fillStyle = canTrade ? "#7A7A7A" : "#505050";
+    ctx.fillRect(tx, ty, 315, 58);
+    ctx.strokeStyle = "#373737";
+    ctx.strokeRect(tx, ty, 315, 58);
+
+    drawItemIcon(giveId, tx + 10, ty + 12, 32);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText(ITEM_NAMES[giveId] + " x" + giveCnt, tx + 46, ty + 33);
+    ctx.fillText("→", tx + 148, ty + 33);
+    drawItemIcon(getId, tx + 170, ty + 12, 32);
+    ctx.fillText(ITEM_NAMES[getId] + " x" + getCnt, tx + 206, ty + 33);
+  }
+  ctx.restore();
+}
+
+function isNearBlock(blockId) {
+  let px = Math.floor(player.x / TILE_SIZE), py = Math.floor(player.y / TILE_SIZE);
+  for (let x = px - 3; x <= px + 3; x++) {
+    for (let y = py - 3; y <= py + 3; y++) {
+      if (getBlock(x, y) === blockId) return true;
+    }
+  }
+  return false;
+}
+
+function isWithinReach(tx, ty) {
+  if (ty < 0 || ty >= WORLD_HEIGHT) return false;
+  if (gameMode === 1) return true;
+  let dist = Math.hypot((player.x + player.w / 2) - (tx * TILE_SIZE + TILE_SIZE / 2),
+                        (player.y + player.h / 2) - (ty * TILE_SIZE + TILE_SIZE / 2));
+  return dist <= TILE_SIZE * 5.0;
+}
+
+function handleSlotClick(slotObj, isRightClick) {
+  if (!isRightClick) {
+    if (cursorItem.id === AIR) {
+      if (slotObj.id !== AIR) {
+        cursorItem = { id: slotObj.id, count: slotObj.count, dur: slotObj.dur || 0 };
+        slotObj.id = AIR;
+        slotObj.count = 0;
+        slotObj.dur = 0;
+      }
+    } else {
+      if (slotObj.id === AIR) {
+        slotObj.id = cursorItem.id;
+        slotObj.count = cursorItem.count;
+        slotObj.dur = cursorItem.dur || 0;
+        cursorItem = { id: AIR, count: 0, dur: 0 };
+      } else if (slotObj.id === cursorItem.id && !TOOL_MAX_DURABILITY[slotObj.id] && slotObj.count < 64) {
+        let add = Math.min(64 - slotObj.count, cursorItem.count);
+        slotObj.count += add;
+        cursorItem.count -= add;
+        if (cursorItem.count === 0) cursorItem.id = AIR;
+      } else {
+        let temp = { id: slotObj.id, count: slotObj.count, dur: slotObj.dur || 0 };
+        slotObj.id = cursorItem.id;
+        slotObj.count = cursorItem.count;
+        slotObj.dur = cursorItem.dur || 0;
+        cursorItem = temp;
+      }
+    }
+  } else {
+    if (cursorItem.id === AIR && slotObj.id !== AIR) {
+      let half = Math.ceil(slotObj.count / 2);
+      cursorItem = { id: slotObj.id, count: half, dur: slotObj.dur || 0 };
+      slotObj.count -= half;
+      if (slotObj.count === 0) {
+        slotObj.id = AIR;
+        slotObj.dur = 0;
+      }
+    } else if (cursorItem.id !== AIR) {
+      if (slotObj.id === AIR) {
+        slotObj.id = cursorItem.id;
+        slotObj.count = 1;
+        slotObj.dur = cursorItem.dur || 0;
+        cursorItem.count--;
+        if (cursorItem.count === 0) {
+          cursorItem.id = AIR;
+          cursorItem.dur = 0;
+        }
+      } else if (slotObj.id === cursorItem.id && !TOOL_MAX_DURABILITY[slotObj.id] && slotObj.count < 64) {
+        slotObj.count++;
+        cursorItem.count--;
+        if (cursorItem.count === 0) cursorItem.id = AIR;
+      }
+    }
+  }
+}
+
+function executeCommand(cmd) {
+  let parts = cmd.trim().toLowerCase().split(/\s+/);
+  if (parts[0] === "/gamemode") {
+    if (parts[1] === "1" || parts[1] === "creative") {
+      gameMode = 1;
+      showChat("ゲームモードを クリエイティブ に変更しました");
+    } else if (parts[1] === "0" || parts[1] === "survival") {
+      gameMode = 0;
+      player.fallStartY = player.y;
+      showChat("ゲームモードを サバイバル に変更しました");
+    }
+  } else if (parts[0] === "/time" && parts[1] === "set") {
+    if (parts[2] === "day") { worldTime = 1500; showChat("時間を 昼 に設定しました"); }
+    else if (parts[2] === "night") { worldTime = DAY_LENGTH / 2 + 500; showChat("時間を 夜 に設定しました"); }
+  } else if (parts[0] === "/give" && parts[1] === "all") {
+    for (let i = 1; i < ITEM_NAMES.length; i++) {
+      if (i !== BEDROCK && i !== PORTAL) giveItem(i, TOOL_MAX_DURABILITY[i] ? 1 : 64);
+    }
+    showChat("全アイテムを付与しました");
+  } else if (parts[0] === "/tp") {
+    if (parts[1] === "village") {
+      dimension = "overworld";
+      ensureChunk("overworld", 1);
+      player.x = 44 * TILE_SIZE;
+      player.y = 38 * TILE_SIZE;
+      player.vy = 0;
+      showChat("村へテレポートしました！");
+    } else if (parts[1] === "nether") {
+      switchDimension("nether");
+    } else if (parts[1] === "overworld") {
+      switchDimension("overworld");
+    }
+  } else if (parts[0] === "/heal") {
+    player.hp = player.maxHp;
+    player.hunger = player.maxHunger;
+    showChat("体力と満腹度を全回復しました");
+  } else {
+    showChat("コマンド: /gamemode 1, /time set day, /give all, /tp village, /tp nether, /heal");
+  }
+}
+
+function showChat(msg) {
+  chatMessage = msg;
+  chatTimer = 240;
+}
+
+function closeAllMenus() {
+  if (cursorItem.id !== AIR) {
+    giveItem(cursorItem.id, cursorItem.count, cursorItem.dur);
+    cursorItem = { id: AIR, count: 0, dur: 0 };
+  }
+  isInventoryOpen = false;
+  isTradingOpen = false;
+  activeChestKey = null;
+}
+
+function handleCanvasPointerDown(clientX, clientY, isRight) {
+  initAudio();
+  if (isChatOpen) return;
+
+  let rect = canvas.getBoundingClientRect();
+  mouse.x = clientX - rect.left;
+  mouse.y = clientY - rect.top;
+
+  // ホットバー選択
+  const { slotSize, startX, startY } = getHotbarLayout();
+  if (!isInventoryOpen && !isTradingOpen &&
+      mouse.y >= startY && mouse.y <= startY + slotSize &&
+      mouse.x >= startX && mouse.x <= startX + slotSize * 9) {
+    selectedSlot = Math.floor((mouse.x - startX) / slotSize);
+    return;
+  }
+
+  // 交易メニュー
+  if (isTradingOpen) {
+    const { bx, by, scale } = getTradingLayout();
+    let lx = (mouse.x - bx) / scale;
+    let ly = (mouse.y - by) / scale;
+
+    if (lx < 0 || lx > 680 || ly < 0 || ly > 440 || (lx >= 635 && lx <= 669 && ly >= 10 && ly <= 40)) {
+      closeAllMenus();
+      return;
+    }
+
+    for (let i = 0; i < TRADES.length; i++) {
+      let t = TRADES[i];
+      let giveId = t[0], giveCnt = t[1], getId = t[2], getCnt = t[3];
+      let col = i % 2, row = Math.floor(i / 2);
+      let tx = 20 + col * 325, ty = 75 + row * 68;
+      if (lx >= tx && lx <= tx + 315 && ly >= ty && ly <= ty + 58) {
+        if (countItem(giveId) >= giveCnt || gameMode === 1) {
+          consumeItem(giveId, giveCnt);
+          giveItem(getId, getCnt);
+          playSound("place");
+        }
+        return;
+      }
+    }
+    return;
+  }
+
+  // インベントリ・チェスト・クラフト・かまど精錬
+  if (isInventoryOpen) {
+    const { bx, by, scale } = getInventoryLayout();
+    let lx = (mouse.x - bx) / scale;
+    let ly = (mouse.y - by) / scale;
+
+    if (lx < 0 || lx > 860 || ly < 0 || ly > 560 || (lx >= 815 && lx <= 849 && ly >= 10 && ly <= 40)) {
+      closeAllMenus();
+      return;
+    }
+
+    if (activeChestKey) {
+      let chestSlots = chests[activeChestKey];
+      for (let i = 0; i < 18; i++) {
+        let sx = 20 + (i % 9) * 52;
+        let sy = 50 + Math.floor(i / 9) * 52;
+        if (lx >= sx && lx <= sx + 46 && ly >= sy && ly <= sy + 46) {
+          handleSlotClick(chestSlots[i], isRight);
+          return;
+        }
+      }
+    } else {
+      let nearTable = isNearBlock(CRAFT_TABLE);
+      let nearFurnace = isNearBlock(FURNACE);
+      for (let i = 0; i < RECIPES.length; i++) {
+        let r = RECIPES[i];
+        let outId = r[0], outCnt = r[1], reqType = r[2], in1 = r[3], cnt1 = r[4], in2 = r[5], cnt2 = r[6];
+        let col = i % 3, row = Math.floor(i / 3);
+        let rx = 20 + col * 275, ry = 44 + row * 41;
+        if (lx >= rx && lx <= rx + 266 && ly >= ry && ly <= ry + 36) {
+          let hasStation = reqType === "none" || (reqType === "table" && nearTable) || (reqType === "furnace" && nearFurnace);
+          if (hasStation && countItem(in1) >= cnt1 && (in2 === 0 || countItem(in2) >= cnt2)) {
+            consumeItem(in1, cnt1);
+            if (in2 > 0) consumeItem(in2, cnt2);
+            giveItem(outId, outCnt);
+            playSound("place");
+          }
+          return;
+        }
+      }
+    }
+
+    for (let i = 9; i < 36; i++) {
+      let idx = i - 9;
+      let sx = 20 + (idx % 9) * 52;
+      let sy = 360 + Math.floor(idx / 9) * 50;
+      if (lx >= sx && lx <= sx + 46 && ly >= sy && ly <= sy + 46) {
+        handleSlotClick(slots[i], isRight);
+        return;
+      }
+    }
+    for (let i = 0; i < 9; i++) {
+      let sx = 20 + i * 52;
+      let sy = 505;
+      if (lx >= sx && lx <= sx + 46 && ly >= sy && ly <= sy + 46) {
+        handleSlotClick(slots[i], isRight);
+        return;
+      }
+    }
+    return;
+  }
+
+  let wx = mouse.x + camX, wy = mouse.y + camY;
+  let heldSlot = slots[selectedSlot];
+  let held = heldSlot.id;
+
+  if (!isRight) {
+    // 1. モブ（ゾンビ・クリーパー・ブタ）への近接攻撃
+    for (let i = mobs.length - 1; i >= 0; i--) {
+      let m = mobs[i];
+      let mw = m.type === "pig" ? 26 : player.w;
+      let mh = m.type === "pig" ? 22 : player.h;
+      if (wx >= m.x - 8 && wx <= m.x + mw + 8 && wy >= m.y - 8 && wy <= m.y + mh + 8 &&
+          Math.hypot(player.x - m.x, player.y - m.y) <= TILE_SIZE * 4.5) {
+        let dmg = 2;
+        if (held === WOOD_SWORD || held === WOOD_PICK) dmg = 4;
+        if (held === STONE_SWORD || held === STONE_PICK) dmg = 6;
+        if (held === IRON_SWORD || held === IRON_PICK) dmg = 9;
+        if (held === DIA_SWORD || held === DIA_PICK) dmg = 14;
+        if (gameMode === 1) dmg = 999;
+        m.hp -= dmg;
+        m.hitFlash = 10;
+        m.vy = -4.0;
+        playSound("hit");
+        damageHeldTool(1);
+        if (m.hp <= 0) {
+          handleMobDeath(m);
+          mobs.splice(i, 1);
+        }
+        return;
+      }
+    }
+
+    // 2. ブロック長押し採掘の開始
+    let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
+    if (!isWithinReach(tx, ty)) return;
+    let target = getBlock(tx, ty);
+    if (target !== AIR && (target !== BEDROCK || gameMode === 1)) {
+      miningState.active = true;
+      miningState.tx = tx;
+      miningState.ty = ty;
+      miningState.progress = 0;
+      miningState.max = gameMode === 1 ? 1 : (BLOCK_HARDNESS[target] || 40);
+      miningState.soundTick = 0;
+    }
+  } else {
+    // 1. 村人交易
+    if (dimension === "overworld") {
+      for (let v of villagers) {
+        if (wx >= v.x - 10 && wx <= v.x + player.w + 10 && wy >= v.y - 10 && wy <= v.y + player.h + 10 &&
+            Math.hypot(player.x - v.x, player.y - v.y) <= TILE_SIZE * 5.0) {
+          isTradingOpen = true;
+          return;
+        }
+      }
+    }
+
+    let tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
+    let target = isWithinReach(tx, ty) ? getBlock(tx, ty) : AIR;
+
+    // 2. チェスト・作業台・かまどを右クリックで直接開く
+    if (target === CHEST) {
+      activeChestKey = dimension + "_" + tx + "_" + ty;
+      if (!chests[activeChestKey]) chests[activeChestKey] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0, dur: 0 }));
+      isInventoryOpen = true;
+      return;
+    }
+    if (target === CRAFT_TABLE || target === FURNACE) {
+      activeChestKey = null;
+      isInventoryOpen = true;
+      return;
+    }
+
+    // 3. 食料を食べる（満腹度が減っている時）
+    if (FOOD_VALUES[held] && player.hunger < player.maxHunger && gameMode === 0) {
+      player.hunger = Math.min(player.maxHunger, player.hunger + FOOD_VALUES[held]);
+      spawnParticles(player.x + 11, player.y + 12, ITEM_COLORS[held], 8);
+      playSound("eat");
+      heldSlot.count--;
+      if (heldSlot.count === 0) heldSlot.id = AIR;
+      return;
+    }
+
+    // 4. 弓矢発射
+    if (held === BOW && (countItem(ARROW) > 0 || gameMode === 1)) {
+      consumeItem(ARROW, 1);
+      damageHeldTool(1);
+      let angle = Math.atan2(wy - (player.y + 16), wx - (player.x + 11));
+      arrows.push({ x: player.x + 11, y: player.y + 16, vx: Math.cos(angle) * 14, vy: Math.sin(angle) * 14 });
+      playSound("bow");
+      return;
+    }
+
+    if (!isWithinReach(tx, ty)) return;
+
+    // 5. TNT点火
+    if (target === TNT) {
+      setBlock(tx, ty, AIR);
+      tnts.push({ x: tx * TILE_SIZE, y: ty * TILE_SIZE, fuse: 80 });
+      playSound("dig");
+      return;
+    }
+
+    // 6. ネザーゲート開通
+    if (target === OBSIDIAN && held === TORCH) {
+      for (let dy = -2; dy <= 2; dy++) {
+        if (getBlock(tx, ty + dy) === AIR) setBlock(tx, ty + dy, PORTAL);
+      }
+      playSound("boom");
+      return;
+    }
+
+    // 7. ブロック設置
+    if (!NON_BLOCK_ITEMS.includes(held) && held !== AIR && target === AIR && (heldSlot.count > 0 || gameMode === 1)) {
+      setBlock(tx, ty, held);
+      if (checkCollision(player.x, player.y, player.w, player.h)) {
+        setBlock(tx, ty, AIR);
+      } else {
+        if (held === CHEST) {
+          chests[dimension + "_" + tx + "_" + ty] = Array.from({ length: 18 }, () => ({ id: AIR, count: 0, dur: 0 }));
+        }
+        if (gameMode === 0) {
+          heldSlot.count--;
+          if (heldSlot.count === 0) heldSlot.id = AIR;
+        }
+        playSound("place");
+      }
+    }
+  }
+}
+
+// マウスイベント
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("mousemove", e => {
+  let rect = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - rect.left;
+  mouse.y = e.clientY - rect.top;
+});
+canvas.addEventListener("mousedown", e => {
+  handleCanvasPointerDown(e.clientX, e.clientY, e.button === 2);
+});
+window.addEventListener("mouseup", () => {
+  miningState.active = false;
+  miningState.progress = 0;
+});
+
+// タッチイベント
+canvas.addEventListener("touchstart", e => {
+  if (e.touches.length > 0) {
+    let t = e.touches[0];
+    let isRight = !isInventoryOpen && !isTradingOpen && (touchActionMode === "place");
+    handleCanvasPointerDown(t.clientX, t.clientY, isRight);
+  }
+}, { passive: true });
+
+canvas.addEventListener("touchmove", e => {
+  if (e.touches.length > 0) {
+    let rect = canvas.getBoundingClientRect();
+    mouse.x = e.touches[0].clientX - rect.left;
+    mouse.y = e.touches[0].clientY - rect.top;
+  }
+}, { passive: true });
+
+canvas.addEventListener("touchend", () => {
+  miningState.active = false;
+  miningState.progress = 0;
+}, { passive: true });
+
+canvas.addEventListener("touchcancel", () => {
+  miningState.active = false;
+  miningState.progress = 0;
+}, { passive: true });
+
+// モバイルUIボタン設定
+function bindHoldButton(btnId, keyCode) {
+  const btn = document.getElementById(btnId);
+  const start = (e) => {
+    e.preventDefault();
+    initAudio();
+    keys[keyCode] = true;
+    btn.classList.add("active");
+  };
+  const end = (e) => {
+    e.preventDefault();
+    keys[keyCode] = false;
+    btn.classList.remove("active");
+  };
+  btn.addEventListener("touchstart", start, { passive: false });
+  btn.addEventListener("touchend", end, { passive: false });
+  btn.addEventListener("touchcancel", end, { passive: false });
+  btn.addEventListener("mousedown", start);
+  btn.addEventListener("mouseup", end);
+  btn.addEventListener("mouseleave", end);
+}
+
+bindHoldButton("btnLeft", "KeyA");
+bindHoldButton("btnRight", "KeyD");
+bindHoldButton("btnJump", "Space");
+bindHoldButton("btnDown", "ShiftLeft");
+
+const btnTouchMode = document.getElementById("btnTouchMode");
+btnTouchMode.addEventListener("click", (e) => {
+  e.stopPropagation();
+  initAudio();
+  if (touchActionMode === "dig") {
+    touchActionMode = "place";
+    btnTouchMode.textContent = "タップ: 設置/使用";
+    btnTouchMode.className = "touch-btn top-btn mode-place";
+  } else {
+    touchActionMode = "dig";
+    btnTouchMode.textContent = "タップ: 採掘/攻撃";
+    btnTouchMode.className = "touch-btn top-btn mode-dig";
+  }
+});
+
+document.getElementById("btnBag").addEventListener("click", (e) => {
+  e.stopPropagation();
+  initAudio();
+  if (isTradingOpen || isInventoryOpen) {
+    closeAllMenus();
+  } else {
+    activeChestKey = null;
+    isInventoryOpen = true;
+  }
+});
+
+document.getElementById("btnChat").addEventListener("click", (e) => {
+  e.stopPropagation();
+  initAudio();
+  if (isChatOpen) {
+    chatBox.style.display = "none";
+    isChatOpen = false;
+  } else {
+    closeAllMenus();
+    isChatOpen = true;
+    chatBox.style.display = "block";
+    chatInput.value = "/";
+    chatInput.focus();
+  }
+});
+
+window.addEventListener("keydown", e => {
+  initAudio();
+  if (isChatOpen) {
+    if (e.code === "Enter") {
+      if (chatInput.value.trim() !== "") executeCommand(chatInput.value);
+      chatInput.value = "";
+      chatBox.style.display = "none";
+      isChatOpen = false;
+    } else if (e.code === "Escape") {
+      chatBox.style.display = "none";
+      isChatOpen = false;
+    }
+    return;
+  }
+
+  if (e.code === "Escape") {
+    closeAllMenus();
+    return;
+  }
+
+  if (e.code === "KeyT" || e.key === "/") {
+    e.preventDefault();
+    closeAllMenus();
+    isChatOpen = true;
+    chatBox.style.display = "block";
+    chatInput.value = e.key === "/" ? "/" : "";
+    chatInput.focus();
+    return;
+  }
+
+  if (e.code === "KeyC" || e.code === "KeyE") {
+    if (isTradingOpen || isInventoryOpen) {
+      closeAllMenus();
+    } else {
+      activeChestKey = null;
+      isInventoryOpen = true;
+    }
+    return;
+  }
+
+  keys[e.code] = true;
+  if (e.code >= "Digit1" && e.code <= "Digit9") selectedSlot = parseInt(e.key) - 1;
+});
+
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+canvas.addEventListener("wheel", e => {
+  if (!isInventoryOpen && !isTradingOpen && !isChatOpen) {
+    selectedSlot = (selectedSlot + (e.deltaY > 0 ? 1 : -1) + 9) % 9;
+  }
+});
+
+// 初期スポーン（サバイバル開始らしく最小限の装備のみ付与）
+spawnPlayer();
+giveItem(APPLE, 3);
+giveItem(TORCH, 4);
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
+
+
